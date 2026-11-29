@@ -1,10 +1,10 @@
 ---
 id: TASK-26
 title: 'agile-hooks 잔여 표식: 소스 3개와 테스트 파일 정책'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-11-11T11:29:00Z'
-updated_date: '2026-11-22T11:57:00Z'
+updated_date: '2026-11-29T23:57:00Z'
 labels:
   - source-header
   - followup
@@ -61,4 +61,6 @@ agile-hooks PR #3 이후 남은 것.
 
 <!-- SECTION:NOTES:BEGIN -->
 - 2026-11-22 TASK-42 분류: 아직 남은 일(AC 0/2). agile-hooks 는 Claude 담당 — 계속 진행 대상
+
+2026-11-30 유저 결정: To Do 로 되돌림. 같은 파일을 다루는 주석 4절 적용 카드(agile-hooks)에서 함께 끝내거나 그때 보관한다.
 <!-- SECTION:NOTES:END -->
