@@ -8,9 +8,17 @@
 # created_date: '2026-10-31'
 # updated_date: '2026-10-31'
 # ---
+# [왜] lint · init · fix · hook 규칙은 저장소마다 커밋을 막는 도구라, 규칙을 더하거나 바꿀 때 기존 동작이
+#   깨지지 않았는지 기계로 지켜야 한다.
+# [동작] 준비: importlib 로 source-header.py 를 불러오고 임시 디렉터리 · 임시 git 저장소를 만든다 →
+#   실행: 함수를 직접 부르거나 CLI 를 subprocess 로 돌린다 → 단언: Finding 의 코드 · 수준 · 줄,
+#   종료 코드, 파일 내용
+# [확인] 이 파일 자체. 2026-11-30 실행에서 이 파일과 test_backlog_cleanup.py 를 합쳐 통과(카드 TASK-44 Notes)
+# [한계] 실제 저장소에 설치된 훅 경로(core.hooksPath)로 커밋을 막는 흐름은 덮지 않는다(TASK-28 범위).
 # TASK-1: source-header 1단계 - 헤더 스키마·파서·lint·init·fix·status·new
 # TASK-2: source-header 2단계 - hook pre-commit 진입점 · bin 링크 · LICENSE
 # TASK-3: source-header 6단계 - 기존 파일 적용 · .mailmap 기반 authors 정규화
+# TASK-44: 주석 4절 규칙 - 헤더 아래 [왜] [동작] [확인] [한계] · lint Q001 · N001
 #
 # 하이픈이 든 source-header.py는 import 문으로 못 불러오므로 importlib로 로드한다.
 # git이 필요한 테스트는 임시 디렉터리에 저장소를 새로 만들어 CLI를 subprocess로 돌린다.
@@ -58,8 +66,17 @@ def commented(block: str, prefix: str) -> str:
     return "".join(f"{prefix} {line}".rstrip() + "\n" for line in block.splitlines())
 
 
-def py_file(fields: dict, body: str = "print(1)\n") -> str:
-    return sh.render_header(fields, "#") + body
+FOUR = (
+    "# [왜] 겪은 불편\n"
+    "# [동작] 입력 → 처리 → 출력\n"
+    "#   이어지는 줄\n"
+    "# [확인] 테스트\n"
+    "# [한계] 남은 한계\n"
+)
+
+
+def py_file(fields: dict, body: str = "print(1)\n", sections: str = FOUR) -> str:
+    return sh.render_header(fields, "#") + sections + body
 
 
 def fields_with(**changes) -> dict:
@@ -413,7 +430,7 @@ class TestLintLicense(TempDirCase):
         self.assertEqual(sh.lint_text(same, "a.py", ctx), [])
         other = py_file(fields_with(), "# SPDX-License-Identifier: MIT\nx = 1\n")
         found = sh.lint_text(other, "a.py", sh.LintContext(path="a.py", root=self.tmp))
-        self.assertEqual([(f.code, f.level, f.line) for f in found], [("L1", "error", 11)])
+        self.assertEqual([(f.code, f.level, f.line) for f in found], [("L1", "error", 11 + FOUR.count("\n"))])
         as_field = fields_with(**{"SPDX-License-Identifier": "MIT"})
         self.assertEqual(codes(self.lint(as_field)), ["L1"])
         as_field_ok = fields_with(**{"SPDX-License-Identifier": "AGPL-3.0-only"})
@@ -1122,7 +1139,7 @@ class TestBodyNoteMarkers(GitCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         text = (self.tmp / "a.py").read_text()
         self.assertEqual(sh.extract_header(text, "a.py").fields["updated_date"], TODAY)
-        self.assertTrue(text.endswith("# ---\n" + changed))
+        self.assertTrue(text.endswith("# ---\n" + FOUR + changed))
         self.assertEqual(self.cli("lint", "--staged").returncode, 0)
 
 
@@ -1295,6 +1312,78 @@ class TestLinterConflictDoc(unittest.TestCase):
         policy = [ln for ln in section.splitlines()
                   if "소스 파일에만" in ln and "테스트 파일" in ln and "헤더만" in ln]
         self.assertEqual(len(policy), 1, policy)
+
+
+class TestFourSections(TempDirCase):
+    """TASK-44 4절([왜] [동작] [확인] [한계]) 규칙 Q001 과 표식 규칙 N001"""
+
+    def q(self, text: str, path: str = "a.py", strict: bool = False) -> list:
+        ctx = sh.LintContext(path=path, root=self.tmp, strict=strict)
+        return [f for f in sh.lint_text(text, path, ctx) if f.code in ("Q001", "N001")]
+
+    def test_templates_carry_the_four_sections(self) -> None:
+        """TASK-44#1 templates/ 의 소스 템플릿은 4절을 갖고 Q001 · N001 이 없다"""
+        for name in ("python.py", "shell.sh", "sql.sql", "go.go", "typescript.ts"):
+            with self.subTest(template=name):
+                text = (HERE / "templates" / name).read_text(encoding="utf-8")
+                self.assertEqual(self.q(text, name, strict=True), [])
+
+    def test_readme_describes_the_four_sections(self) -> None:
+        """TASK-44#1 README 에 4절 규격 · 범위 · 사실만 쓰는 원칙이 있다"""
+        readme = (HERE / "README.md").read_text(encoding="utf-8")
+        for phrase in ("[왜]", "[동작]", "[확인]", "[한계]", "Q001", "N001", "미검증", "사실만"):
+            self.assertIn(phrase, readme)
+
+    def test_missing_sections_warn_and_strict_errors(self) -> None:
+        """TASK-44#2 TASK-44#B1 4절이 없으면 Q001 경고, --strict 면 오류"""
+        text = py_file(CANONICAL_FIELDS, sections="")
+        self.assertEqual([(f.code, f.level) for f in self.q(text)], [("Q001", "warning")])
+        self.assertEqual([(f.code, f.level) for f in self.q(text, strict=True)], [("Q001", "error")])
+        self.assertEqual(self.q(py_file(CANONICAL_FIELDS)), [])
+
+    def test_config_and_markdown_are_not_q001_targets(self) -> None:
+        """TASK-44#2 TASK-44#B2 md · toml · yml · yaml 은 4절이 없어도 Q001 이 없다"""
+        for path in ("a.toml", "a.yml", "a.yaml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.q(sh.render_header(CANONICAL_FIELDS, "#") + "k = 1\n", path), [])
+        self.assertEqual(self.q(sh.render_header(CANONICAL_FIELDS, "") + "본문\n", "a.md"), [])
+
+    def test_order_and_position(self) -> None:
+        """TASK-44#3 TASK-44#B3 4절은 닫는 헤더 줄 바로 다음에서 정해진 순서여야 한다"""
+        swapped = FOUR.replace("[동작]", "[X]").replace("[확인]", "[동작]").replace("[X]", "[확인]")
+        late = "# 다른 주석\n" + FOUR
+        missing = FOUR.replace("# [한계] 남은 한계\n", "")
+        for name, sections in (("swapped", swapped), ("late", late), ("missing", missing)):
+            with self.subTest(case=name):
+                self.assertEqual(codes(self.q(py_file(CANONICAL_FIELDS, sections=sections))), ["Q001"])
+        slash = sh.render_header(CANONICAL_FIELDS, "//") + FOUR.replace("# ", "// ").replace("#   ", "//   ") + "x\n"
+        self.assertEqual(self.q(slash, "a.go"), [])
+
+    def test_markers_must_be_sequential_and_match_notes(self) -> None:
+        """TASK-44#2 줄 끝 표식은 1부터 위에서 아래로 연속이고 하단 노트와 1:1 이어야 한다(N001)"""
+        notes = "\n# ======== 노트 ========\n# 1 하나\n#   설명: a\n# 2 둘\n#   설명: b\n"
+        good = "a = 1  # ---- 1\nb = 2  # ---- 2\n" + notes
+        out_of_order = "a = 1  # ---- 2\nb = 2  # ---- 1\n" + notes
+        gap = "a = 1  # ---- 1\nb = 2  # ---- 3\n" + notes
+        unmatched = "a = 1  # ---- 1\n" + notes
+        self.assertEqual(self.q(py_file(CANONICAL_FIELDS, body=good)), [])
+        self.assertEqual(self.q(py_file(CANONICAL_FIELDS, body="print(1)\n")), [])
+        for name, body in (("order", out_of_order), ("gap", gap), ("unmatched", unmatched)):
+            with self.subTest(case=name):
+                found = self.q(py_file(CANONICAL_FIELDS, body=body))
+                self.assertEqual([(f.code, f.level) for f in found], [("N001", "warning")])
+        strict = self.q(py_file(CANONICAL_FIELDS, body=gap), strict=True)
+        self.assertEqual([(f.code, f.level) for f in strict], [("N001", "error")])
+
+    def test_new_writes_the_four_section_skeleton(self) -> None:
+        """TASK-44#3 new 가 만든 파일은 4절 자리를 갖고 Q001 이 없다"""
+        subprocess.run(["git", "init", "-q"], cwd=self.tmp, check=True)
+        res = run_cli(["new", "pkg/tool.py", "--title", "tool", "--description", "d"], self.tmp)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        text = (self.tmp / "pkg/tool.py").read_text(encoding="utf-8")
+        for tag in ("[왜]", "[동작]", "[확인]", "[한계]"):
+            self.assertIn(tag, text)
+        self.assertEqual(self.q(text, "pkg/tool.py", strict=True), [])
 
 
 # == Coverage ==
