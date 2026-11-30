@@ -1,10 +1,10 @@
 ---
 id: TASK-43
 title: TASK-42 정리 테스트를 TASK-42 병합 시점에 고정한다 — 뒤의 정상 변경이 테스트를 깨지 않게
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-30T00:03:00Z'
-updated_date: '2026-11-30T00:04:00Z'
+updated_date: '2026-11-30T00:09:00Z'
 labels:
   - test
   - bug
