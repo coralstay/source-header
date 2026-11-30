@@ -1385,6 +1385,12 @@ class TestFourSections(TempDirCase):
             self.assertIn(tag, text)
         self.assertEqual(self.q(text, "pkg/tool.py", strict=True), [])
 
+    def test_card_records_outputs(self) -> None:
+        """TASK-44#D1 TASK-44#D2 카드 Notes 에 coverage · 이 저장소 lint --strict · 다른 저장소 lint 결과가 있다"""
+        card = next((HERE / "backlog/tasks").glob("task-44 - *.md")).read_text(encoding="utf-8")
+        for phrase in ("passed", "lint --strict", "다른 담당 7곳"):
+            self.assertIn(phrase, card)
+
 
 # == Coverage ==
 
