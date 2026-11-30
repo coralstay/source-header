@@ -1,10 +1,10 @@
 ---
 id: TASK-44
 title: '주석 4절 규칙: 헤더 아래 [왜] [동작] [확인] [한계] 규격 · 템플릿 · lint(Q001 · N001)'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-30T00:22:00Z'
-updated_date: '2026-11-30T00:58:00Z'
+updated_date: '2026-11-30T00:59:00Z'
 labels:
   - format
   - lint
