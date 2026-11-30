@@ -9,6 +9,16 @@
 # created_date: '2026-10-31'
 # updated_date: '2026-10-31'
 # ---
+# [왜] 프로젝트 상태 · 소스 관리의 SSOT 를 소스 파일 머리 주석에 두기로 했는데(TASK-1), 헤더가 빠지거나
+#   날짜 · 라이선스 · 상태가 틀려도 알아챌 방법이 없었다. 기존 린터(ruff 등)는 헤더 내용을 모른다.
+# [동작] 입력: 파일 · 디렉터리(또는 --staged · --since)와 .source-header.json → 처리: 확장자별 주석 접두사로
+#   헤더를 찾아 YAML 로 읽고 RULES(H · F · S · D · L · B · Q · N 코드)를 적용, init · fix 는 git 에서 날짜 ·
+#   작성자를 유도 → 출력: `path:line: level: message (code)` 줄, 오류가 있으면 exit 1
+# [확인] test_source_header.py(TASK-1 ~ TASK-44)와 이 저장소 `lint --strict` 0. 저장소 적용은 TASK-4 · 5 · 6 ·
+#   12 · 13 · 15(Done)에서 실사용했다.
+# [한계] 표준 라이브러리만 쓰는 간이 YAML 파서(agile-hooks 사본)라 YAML 전체를 다루지 않는다. 확장자 없는
+#   파일 · vim script · Terraform 은 대상이 아니다(DRAFT-9). 4절은 있는지 · 순서만 보고 내용이 사실인지는
+#   보지 않는다.
 # [설계 메모]
 # 프로젝트 상태와 간단한 소스 관리의 SSOT는 소스 파일 자체와 그 머리 주석이다.
 # 이 도구는 그 머리 주석 안의 YAML 헤더(위 블록이 그 형식이다)를 읽고, 검사하고,
@@ -67,6 +77,17 @@ DATE_FIELDS = ("created_date", "updated_date", "reviewed_date", "published_date"
 STATUSES = ("draft", "review", "published", "deprecated", "archived")
 # 날짜 형식: Backlog.md 카드처럼 날짜만, 또는 날짜 + 시:분
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$")
+
+# 헤더 바로 아래 4절(TASK-44, decision-1). 설정 파일은 대상이 아니다(md는 접두사가 없어 자동 제외).
+SECTION_TAGS = ("왜", "동작", "확인", "한계")
+SECTION_EXEMPT = (".toml", ".yml", ".yaml")
+SECTION_SKELETON = {
+    "왜": "겪은 불편 · 사고, 기존 기능으로 안 된 이유",
+    "동작": "입력 → 처리 순서 → 출력",
+    "확인": "미검증 — 테스트 · 실측 · 사용 결과를 적는다",
+    "한계": "일부러 안 만든 것 · 남은 한계 · 감수한 불편",
+}
+NOTES_DIVIDER = "======== 노트 ========"
 
 # shebang 다음에 올 수 있는 PEP 263 encoding 줄
 ENCODING_RE = re.compile(r"^[ \t\f]*#.*?coding[:=]")
@@ -613,8 +634,62 @@ def rule_fresh(fields, ctx):
                      f"content changed but updated_date is {updated}; run 'source-header fix --staged'")]
 
 
+def _level(ctx) -> str:
+    return "error" if ctx.strict else "warning"
+
+
+def section_tags(lines: list[str], start: int, prefix: str) -> list[str]:
+    """start 줄(0부터)부터 이어지는 `<prefix> [이름]` 절 이름들. 이어지는 줄은 `<prefix>   `(두 칸 더)."""
+    tags = []
+    head = re.compile(rf"^{re.escape(prefix)} \[([^\]]+)\]")
+    for line in lines[start:]:
+        m = head.match(line)
+        if m:
+            tags.append(m.group(1))
+        elif tags and line.startswith(prefix + "   "):
+            continue
+        else:
+            break
+    return tags
+
+
+def rule_sections(fields, ctx):
+    """Q001 닫는 헤더 줄 바로 다음에 [왜] [동작] [확인] [한계] 4절이 이 순서로 있어야 한다."""
+    header = ctx.header
+    if not header.prefix or PurePath(ctx.path).suffix.lower() in SECTION_EXEMPT:
+        return []
+    tags = section_tags(ctx.text.split("\n"), header.end, header.prefix)  # ---- 5
+    if tags[:len(SECTION_TAGS)] == list(SECTION_TAGS):
+        return []
+    want = " ".join(f"[{t}]" for t in SECTION_TAGS)
+    return [Finding(ctx.path, header.end + 1, _level(ctx), "Q001",
+                    f"sections {want} must follow the header in this order (found: {tags or 'none'})")]
+
+
+def rule_markers(fields, ctx):
+    """N001 줄 끝 `---- N` 표식은 1부터 위에서 아래로 연속이고 하단 노트 번호와 1:1이어야 한다."""
+    prefix = ctx.header.prefix
+    if not prefix:
+        return []
+    divider = re.compile(rf"^{re.escape(prefix)} {re.escape(NOTES_DIVIDER)}[ \t]*$", re.MULTILINE)
+    found = list(divider.finditer(ctx.text))
+    cut = found[-1].start() if found else len(ctx.text)
+    body, notes = ctx.text[:cut], ctx.text[cut:]
+    marks = [int(n) for n in re.findall(rf"{re.escape(prefix)} ---- (\d+)[ \t]*$", body, re.MULTILINE)]
+    entries = [int(n) for n in re.findall(rf"^{re.escape(prefix)} (\d+) \S", notes, re.MULTILINE)]
+    if not marks and not entries:
+        return []
+    expected = list(range(1, len(marks) + 1))
+    if marks == expected and entries == expected:
+        return []
+    return [Finding(ctx.path, ctx.header.start, _level(ctx), "N001",
+                    f"note markers must run 1..n top to bottom and match the notes 1:1 "
+                    f"(markers {marks}, notes {entries})")]
+
+
 RULES = [rule_required, rule_unknown, rule_types, rule_status, rule_dates, rule_lifecycle,
-         rule_date_order, rule_license, rule_upstream, rule_fresh]  # ---- 5
+         rule_date_order, rule_license, rule_upstream, rule_fresh, rule_sections,
+         rule_markers]  # ---- 6
 
 
 def lint_text(text: str, path: str, ctx: LintContext) -> list[Finding]:
@@ -627,7 +702,7 @@ def lint_text(text: str, path: str, ctx: LintContext) -> list[Finding]:
         opened = i < len(lines) and (_unprefix(lines[i], prefix) or "").strip() == "---"
         if opened:
             return [Finding(path, i + 1, "error", "H002", "header block is not closed")]
-        return [Finding(path, 1, "error", "H001", "source header is missing")]  # ---- 6
+        return [Finding(path, 1, "error", "H001", "source header is missing")]  # ---- 7
     ctx.header = header
     ctx.text = text
     out = []
@@ -648,7 +723,7 @@ def repo_root(cwd: Path) -> Path:
 def git(args: list[str], cwd: Path) -> str | None:
     """git 명령 출력. 실패(저장소 아님, 파일 없음 등)하면 None."""
     try:
-        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)  # ---- 7
+        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)  # ---- 8
     except FileNotFoundError:
         return None
     return res.stdout if res.returncode == 0 else None
@@ -702,7 +777,7 @@ class Workspace:
         if path.is_file():
             config = json.loads(path.read_text(encoding="utf-8"))
         # 설정 파일의 키는 기본값을 대체한다. .git은 언제나 제외한다.
-        include = [glob_re(g) for g in config.get("include", DEFAULT_INCLUDE)]  # ---- 8
+        include = [glob_re(g) for g in config.get("include", DEFAULT_INCLUDE)]  # ---- 9
         exclude = [glob_re(g) for g in [*config.get("exclude", DEFAULT_EXCLUDE), ".git/**",
                                         "**/.git/**"]]
         return cls(cwd, root, include, exclude)
@@ -865,7 +940,7 @@ def git_user(root: Path) -> str | None:
     email = (git(["config", "user.email"], root) or "").strip()
     if name and email:
         # 출력은 "이름 <이메일>"이다. 매핑이 없으면 입력이 그대로 돌아온다.
-        out = (git(["check-mailmap", f"{name} <{email}>"], root) or "").strip()  # ---- 9
+        out = (git(["check-mailmap", f"{name} <{email}>"], root) or "").strip()  # ---- 10
         mapped = out.rsplit(" <", 1)[0].strip() if " <" in out else ""
         name = mapped or name
     return name or None
@@ -879,7 +954,7 @@ def git_authors(root: Path, rel: str) -> list[str]:
     한 사람으로 나온다. .mailmap을 직접 파싱하지 않는 이유: git이 저장소 .mailmap뿐
     아니라 mailmap.file·mailmap.blob 설정까지 같은 규칙으로 해석해 주기 때문이다."""
     # --follow와 --reverse를 같이 쓰면 git이 이름 바뀌기 전 기록을 놓치므로 뒤집기는 여기서 한다.
-    out = git(["log", "--follow", "--use-mailmap", "--format=%aN", "--", rel], root) or ""  # ---- 10
+    out = git(["log", "--follow", "--use-mailmap", "--format=%aN", "--", rel], root) or ""  # ---- 11
     names: list[str] = []
     for name in reversed(out.splitlines()):
         if name.strip() and name not in names:
@@ -902,7 +977,7 @@ def derive_fields(ws: Workspace, rel: str, license_: str | None) -> dict:
         "license": license_ or repo_license(ws.root) or "NOASSERTION",
         "status": "draft",
         "created_date": created,
-        "updated_date": max(created, updated),  # ---- 11
+        "updated_date": max(created, updated),  # ---- 12
     }
 
 
@@ -920,7 +995,7 @@ def cmd_init(args) -> int:
     ws = Workspace.load()
     for t in walk_targets(args.paths or ["."], ws):
         if extract_header(t.text, t.rel) is not None:
-            continue  # ---- 12
+            continue  # ---- 13
         fields = derive_fields(ws, t.rel, args.license)
         (ws.root / t.rel).write_text(insert_header(t.text, t.rel, fields), encoding="utf-8")
         print(f"{t.display}: header added")
@@ -936,7 +1011,7 @@ def body_of(text: str, path) -> str:
     if header is None:
         return text
     lines = text.split("\n")
-    return "\n".join(lines[:header.start - 1] + lines[header.end:])  # ---- 13
+    return "\n".join(lines[:header.start - 1] + lines[header.end:])  # ---- 14
 
 
 def set_field(text: str, path, key: str, value) -> str:
@@ -949,7 +1024,7 @@ def set_field(text: str, path, key: str, value) -> str:
     if key in header.lines:
         i = header.lines[key] - 1
         inner = _unprefix(lines[i], header.prefix) or ""
-        comment = inner[len(strip_yaml_comment(inner)):]  # ---- 14
+        comment = inner[len(strip_yaml_comment(inner)):]  # ---- 15
         lines[i] = (f"{header.prefix} " if header.prefix else "") + rendered + comment
     else:
         lines.insert(header.end - 1, (f"{header.prefix} " if header.prefix else "") + rendered)
@@ -976,11 +1051,11 @@ def cmd_fix(args) -> int:
     for rel in staged_paths(ws):
         if not ws.selected(rel):
             continue
-        staged = git(["show", f":{rel}"], ws.root)  # ---- 15
+        staged = git(["show", f":{rel}"], ws.root)  # ---- 16
         header = extract_header(staged or "", rel)
         if header is None:
             continue  # 헤더가 없는 파일은 lint가 H001로 잡는다
-        if git(["diff", "--name-only", "--", rel], ws.root):  # ---- 16
+        if git(["diff", "--name-only", "--", rel], ws.root):  # ---- 17
             print(Finding(ws.display(rel), 1, "error", "B9",
                           "partially staged; stage or stash the rest, then run fix again").format())
             status = 1
@@ -1042,7 +1117,10 @@ def cmd_new(args) -> int:
     if args.task:
         fields["task"] = args.task
     shebang = SHEBANGS.get(path.suffix.lower())
-    text = (shebang + "\n" if shebang else "") + render_header(fields, prefix_for(path))
+    prefix = prefix_for(path)
+    text = (shebang + "\n" if shebang else "") + render_header(fields, prefix)
+    if prefix and path.suffix.lower() not in SECTION_EXEMPT:
+        text += "".join(f"{prefix} [{tag}] {SECTION_SKELETON[tag]}\n" for tag in SECTION_TAGS)  # ---- 18
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(f"{args.path}: created")
@@ -1064,11 +1142,11 @@ def cmd_hook(args) -> int:
     - B1: fix가 실패하면 lint를 돌리지 않고 그 코드로 끝낸다. fix가 손대지 못한(부분 staged)
       상태에서 lint까지 돌면 같은 파일을 두 번 보고해 원인이 흐려진다."""
     root = repo_root(Path.cwd().resolve())
-    if not (root / CONFIG_NAME).is_file():  # ---- 17
+    if not (root / CONFIG_NAME).is_file():  # ---- 19
         return 0
     staged = argparse.Namespace(staged=True, since=None, paths=[], strict=False)
     code = cmd_fix(staged)
-    if code != 0:  # ---- 18
+    if code != 0:  # ---- 20
         return code
     return cmd_lint(staged)
 
@@ -1114,7 +1192,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())  # ---- 19
+    sys.exit(main())  # ---- 21
 
 
 # ======== 노트 ========
@@ -1136,65 +1214,71 @@ if __name__ == "__main__":
 #   설명: HEAD와 본문이 같으면 updated_date를 검사하지 않는다. 헤더만 고친 커밋이나 이름 변경 커밋이
 #   날짜 때문에 막히지 않게 하고, 본문이 바뀌었을 때만 fix --staged를 건너뛴 것을 잡는다.
 #   관련: body_of, cmd_fix
-# 5 규칙 목록이 확장점
+# 5 헤더 바로 아래 4절
+#   설명: 닫는 헤더 줄 다음 줄부터 `<접두사> [이름]` 절 이름을 모아 [왜] [동작] [확인] [한계] 순서인지 본다. 이어지는 줄은 접두사 + 두 칸 더 들여쓴다. 기본은 경고라 기존 저장소의 lint · pre-commit 결과를 바꾸지 않고, --strict 면 오류다.
+#   관련: TASK-44, decision-1
+# 6 규칙 목록이 확장점
 #   설명: 규칙은 (fields, ctx) -> [Finding] 함수이고 이 리스트 순서대로 실행된다. 새 규칙은 함수를
 #   만들어 여기에 덧붙이면 되며, lint_text 본문은 건드리지 않는다.
 #   개념: 규칙 목록
-# 6 헤더가 없으면 규칙을 돌리지 않는다
+# 7 헤더가 없으면 규칙을 돌리지 않는다
 #   설명: H001 하나만 보고하고 끝낸다. 헤더가 없으면 필드 규칙이 전부 필수 누락으로 쏟아져 원인이
 #   흐려지기 때문이다.
 #   관련: 규칙 H001
-# 7 git 호출의 단일 관문
+# 8 git 호출의 단일 관문
 #   설명: 모든 git 조회가 이 함수를 지난다. git이 없거나(FileNotFoundError) 명령이 실패하면 None으로
 #   바꿔, 호출한 쪽이 저장소가 아닌 경우를 같은 방식으로 다룬다.
 #   관련: repo_root, git_created_date
 #   개념: 외부 연동
-# 8 설정 키는 기본값을 대체한다
+# 9 설정 키는 기본값을 대체한다
 #   설명: .source-header.json의 include·exclude는 기본값에 더해지지 않고 바꿔 끼운다. exclude를
 #   쓰면 DEFAULT_EXCLUDE(node_modules 등)도 함께 사라지므로 필요한 것은 설정에 다시 적는다.
 #   관련: .source-header.json, README.md 설정
-# 9 mailmap을 거친 사용자 이름
+# 10 mailmap을 거친 사용자 이름
 #   설명: git config의 옛 이름을 git check-mailmap에 물어 정규 이름으로 바꾼다. 옛 이름으로 설정된
 #   기계에서 새 파일을 만들어도 커밋된 파일과 같은 이름이 나온다.
 #   관련: .mailmap, TASK-3, TASK-6
 #   개념: mailmap
-# 10 authors는 %aN과 --use-mailmap
+# 11 authors는 %aN과 --use-mailmap
 #   설명: .mailmap을 직접 파싱하지 않고 git에 맡긴다. 저장소 .mailmap과 mailmap.file 설정을 git이
 #   같은 규칙으로 해석하기 때문이다. 이름이 바뀐 파일은 --follow로 따라간다.
 #   관련: .mailmap, TASK-3
-# 11 updated_date가 created_date보다 앞서지 않게
+# 12 updated_date가 created_date보다 앞서지 않게
 #   설명: git 이력이 어긋나(--follow 실패 등) 마지막 수정일이 생성일보다 앞서도 max로 맞춘다.
 #   그래야 init이 만든 헤더가 곧바로 날짜 순서 규칙을 어기지 않는다.
 #   관련: rule_date_order
-# 12 init은 멱등
+# 13 init은 멱등
 #   설명: 헤더가 이미 있는 파일은 건드리지 않는다. 몇 번을 돌려도 같은 결과이고, 사람이 채운
 #   description을 덮어쓰지 않는다.
 #   개념: 멱등
-# 13 body_of는 헤더를 뺀 나머지
+# 14 body_of는 헤더를 뺀 나머지
 #   설명: updated_date 갱신 여부를 헤더가 아니라 본문의 변화로 판단하기 위한 기준이다. 헤더가 없으면
 #   전체가 본문이다.
 #   관련: rule_fresh, cmd_fix
-# 14 줄 끝 설명 주석 보존
+# 15 줄 끝 설명 주석 보존
 #   설명: 필드 한 줄만 바꾸고 원래 줄 뒤에 붙은 YAML 설명 주석을 그대로 이어 붙인다. 템플릿의
 #   `# 필수 · date` 같은 안내가 fix 뒤에도 남는다.
 #   관련: templates/
-# 15 인덱스를 읽는다
+# 16 인덱스를 읽는다
 #   설명: 작업 트리가 아니라 git show :path로 stage된 내용을 읽는다. 커밋되는 것은 인덱스이므로
 #   작업 트리를 보면 틀린 내용이 커밋될 수 있다.
 #   관련: cmd_lint --staged
 #   개념: 인덱스
-# 16 B9 일부만 staged면 고치지 않는다
+# 17 B9 일부만 staged면 고치지 않는다
 #   설명: 작업 트리와 인덱스가 다르면 고쳐서 다시 git add할 때 stage하지 않은 변경이 커밋에 섞인다.
 #   오류로 멈추고 사람이 정리하게 한다.
 #   관련: 규칙 B9
-# 17 B2 opt-in
+# 18 new 의 4절 뼈대
+#   설명: new 가 만든 파일이 처음부터 Q001 을 통과하도록 4절 자리를 채운다. [확인]은 '미검증'으로 시작해, 채우지 않은 채 남으면 그대로 드러나게 한다.
+#   관련: TASK-44
+# 19 B2 opt-in
 #   설명: 저장소 루트에 .source-header.json이 없으면 훅이 아무것도 하지 않는다. 디스패처가 모든
 #   저장소에 같은 훅을 걸어도 헤더를 도입하지 않은 저장소의 커밋은 막지 않는다.
 #   관련: TASK-2
-# 18 B1 fix가 실패하면 lint를 돌리지 않는다
+# 20 B1 fix가 실패하면 lint를 돌리지 않는다
 #   설명: 부분 staged처럼 fix가 손대지 못한 상태에서 lint까지 돌면 같은 파일을 두 번 보고해 원인이
 #   흐려진다. fix의 종료 코드로 그대로 끝낸다.
 #   관련: cmd_fix, cmd_lint
-# 19 종료 코드가 곧 결과
+# 21 종료 코드가 곧 결과
 #   설명: 0이면 통과, 0이 아니면 오류다. pre-commit 훅이 이 값으로 커밋을 막는다.
 #   관련: cmd_hook

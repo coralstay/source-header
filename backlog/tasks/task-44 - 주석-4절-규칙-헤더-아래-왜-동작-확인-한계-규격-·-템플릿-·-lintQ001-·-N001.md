@@ -1,14 +1,19 @@
 ---
-id: DRAFT-15
+id: TASK-44
 title: '주석 4절 규칙: 헤더 아래 [왜] [동작] [확인] [한계] 규격 · 템플릿 · lint(Q001 · N001)'
-status: Draft
+status: Done
 assignee: []
 created_date: '2026-11-30T00:22:00Z'
-updated_date: '2026-11-30T00:23:00Z'
+updated_date: '2026-11-30T00:59:00Z'
 labels:
   - format
   - lint
 dependencies: []
+references:
+  - decision-1
+documentation:
+  - README.md
+  - /Users/flynn_macpro/.claude/plans/happy-honking-bird.md
 ---
 
 ## Description
@@ -37,15 +42,15 @@ dependencies: []
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 README.md 에 4절 규격(형식 · 소스와 테스트 예시 · 대상 범위 · 사실만 쓰는 원칙)이 있고 templates/ 5개가 4절 자리를 갖는다
-- [ ] #2 lint 에 Q001(4절 누락 · 순서)과 N001(표식 번호 연속 · 노트 1:1)이 있고 기본 warning, --strict 면 error 다. md · 설정 파일은 Q001 대상이 아니다(B1 · B2)
-- [ ] #3 4절은 닫는 헤더 줄 바로 다음에서 [왜] → [동작] → [확인] → [한계] 순서로만 인정되고, new 가 그 뼈대를 만든다(B3)
+- [x] #1 README.md 에 4절 규격(형식 · 소스와 테스트 예시 · 대상 범위 · 사실만 쓰는 원칙)이 있고 templates/ 5개가 4절 자리를 갖는다
+- [x] #2 lint 에 Q001(4절 누락 · 순서)과 N001(표식 번호 연속 · 노트 1:1)이 있고 기본 warning, --strict 면 error 다. md · 설정 파일은 Q001 대상이 아니다(B1 · B2)
+- [x] #3 4절은 닫는 헤더 줄 바로 다음에서 [왜] → [동작] → [확인] → [한계] 순서로만 인정되고, new 가 그 뼈대를 만든다(B3)
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 coverageCommand 출력과 source-header lint --strict(이 저장소) 결과를 Notes 에 첨부
-- [ ] #2 다른 내 담당 저장소 7곳에서 source-header lint 가 warning 만 내고 exit 0 임을 Notes 에 첨부
+- [x] #1 coverageCommand 출력과 source-header lint --strict(이 저장소) 결과를 Notes 에 첨부
+- [x] #2 다른 내 담당 저장소 7곳에서 source-header lint 가 warning 만 내고 exit 0 임을 Notes 에 첨부
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -69,3 +74,19 @@ Q001 · N001 은 헤더 파싱 뒤 본문을 보는 규칙이라 RULES 의 (fiel
 3. AC 3: 순서 · 위치 규칙과 new 뼈대 테스트 → 구현.
 4. coverage, 이 저장소 lint --strict, 다른 담당 7곳 lint exit 0 → Done → PR.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+구현(3c5464a): README '헤더 아래 4절' 절 + 규칙 표 Q001 · N001, templates 5개 4절, rule_sections(Q001) · rule_markers(N001) 기본 warning · --strict error, new 4절 뼈대. TestFourSections 7개 — 먼저 실패 확인(10 failed). 기존 테스트 2개(SPDX 줄 번호, fix 본문 비교)를 py_file 기본 4절에 맞춰 조정.
+범위 밖이지만 필요해서 한 것: 이 저장소 자체 3파일(source-header.py · test_source_header.py · test_backlog_cleanup.py)에 4절 — 기존 TestSelfConformance 가 lint --strict 0 을 요구. source-header.py 표식 1~21 재번호.
+N001 오탐 고침: 테스트 문자열 안의 노트 구분선을 구분선으로 보던 것 → 한 줄 전체일 때만.
+검증 2026-11-30: coverageCommand → 104 passed, 135 subtests, TOTAL 85%(source-header.py 73%, 새 함수 641~690 덮임, CLI 경로는 subprocess 라 미집계 — 기존과 같음). source-header lint --strict(이 저장소) exit 0.
+다른 담당 7곳 source-header lint: factory 0(Q001 1) · agent-orchestrator 0(Q001 35) · agile-hooks 0(Q001 94 · N001 1 = backlog_commit_scope.py 순서) · dev-toolchain 0(Q001 42) · troubleshooting 0(Q001 2) — 경고만. coding-agent-git-commit-tool 1(error 6) · upkeep 1(error 2)은 이 카드 전부터 있던 오류(md 헤더 항목 누락 · runbook 헤더 없음)로 개수가 같다.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+헤더 바로 아래 [왜] [동작] [확인] [한계] 4절 규칙을 source-header 에 넣었다: README 규격과 예시, 템플릿 5개, lint Q001(4절 누락 · 순서)과 N001(표식 번호 연속 · 노트 1:1), new 의 4절 뼈대. 두 규칙은 기본 경고라 다른 저장소의 lint 종료 코드를 바꾸지 않고 --strict 면 오류다. 이 저장소 자체에도 4절을 달아 lint --strict 0 을 유지했다. 테스트 104 통과.
+<!-- SECTION:FINAL_SUMMARY:END -->
