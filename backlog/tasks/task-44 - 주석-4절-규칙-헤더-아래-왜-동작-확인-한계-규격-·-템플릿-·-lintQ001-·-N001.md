@@ -4,11 +4,16 @@ title: '주석 4절 규칙: 헤더 아래 [왜] [동작] [확인] [한계] 규�
 status: To Do
 assignee: []
 created_date: '2026-11-30T00:22:00Z'
-updated_date: '2026-11-30T00:23:00Z'
+updated_date: '2026-11-30T00:32:00Z'
 labels:
   - format
   - lint
 dependencies: []
+references:
+  - decision-1
+documentation:
+  - README.md
+  - /Users/flynn_macpro/.claude/plans/happy-honking-bird.md
 ---
 
 ## Description
