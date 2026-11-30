@@ -188,6 +188,13 @@ class TestPinnedToTask42Merge(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_card_records_outputs_and_live_check(self) -> None:
+        """TASK-43#D1 TASK-43#D2: the card notes hold the test/coverage output and the TASK-28 commit that passed the hook."""
+        text = card_text("TASK-43")
+        self.assertIn("passed", text)
+        self.assertIn("lint", text)
+        self.assertIn("- 증거: TASK-43#D2", text)
+
 
 # == Coverage ==
 
