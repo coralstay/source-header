@@ -6,15 +6,17 @@
 # status: draft
 # task: TASK-42
 # created_date: '2026-11-22'
-# updated_date: '2026-11-22'
+# updated_date: '2026-11-30'
 # ---
 # TASK-42: 미병합 브랜치(task/TASK-4·25·20) 병합과 오래된 카드 정리
+# TASK-43: 정리 검사의 끝을 HEAD 가 아니라 TASK-42 병합 커밋에 고정한다
 #
 # The cleanup only moves history and backlog files, so these tests read the
 # repository itself: the three branch tips must be ancestors of HEAD with the
 # human Plan-Approved commits intact, closed cards must carry evidence notes,
 # moved cards must sit in the archive, and the folded TASK-28 / DRAFT-14 must
-# be byte-identical to before the cleanup.
+# be byte-identical to before the cleanup. The checks end at the TASK-42 merge
+# commit (TASK-43): later card or code changes are outside the cleanup.
 import glob
 import os
 import re
@@ -28,6 +30,9 @@ TIPS = {
     "task/TASK-25": "4739a385d01ea0f4646fb79bce5771bf095b8044",
     "task/TASK-20": "625e3daaf354c5c08e2b8da2bddafd967b35982a",
 }
+# TASK-42 merge (PR #3): the cleanup checks end here, not at HEAD (TASK-43)
+TASK42_MERGE = "31b80e0"
+FOLDED = ("backlog/tasks/task-28 - *.md", "backlog/drafts/draft-14 - *.md")
 CLOSED_WITH_EVIDENCE = ["TASK-4", "TASK-5", "TASK-6", "TASK-12", "TASK-13", "TASK-15", "TASK-24"]
 MOVED_TO_UPKEEP = ["task-17", "task-18", "task-19", "task-20", "task-21", "task-22"]
 
@@ -42,6 +47,31 @@ def card_text(task_id, folder="backlog/tasks"):
     assert len(paths) == 1, (task_id, paths)
     with open(paths[0], encoding="utf-8") as f:
         return f.read()
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=False)
+
+
+def folded_paths_changed(repo, end):
+    """Folded TASK-28 / DRAFT-14 paths that differ between the pre-cleanup tip and `end`."""
+    changed = []
+    for pattern in FOLDED:
+        path = os.path.relpath(glob.glob(os.path.join(repo, pattern))[0], repo)
+        if _git(repo, "diff", "--quiet", TIPS["task/TASK-4"], end, "--", path).returncode != 0:
+            changed.append(path)
+    return changed
+
+
+def cleanup_touched(repo, end):
+    """Paths changed by non-merge commits after the task/TASK-4 tip up to `end`, excluding the merged branches."""
+    log = _git(repo, "log", "--no-merges", "--format=%H", f"{TIPS['task/TASK-4']}..{end}", "--not",
+               TIPS["task/TASK-25"], TIPS["task/TASK-20"]).stdout.split()
+    touched = set()
+    for sha in log:
+        touched.update(_git(repo, "show", "--name-only", "--format=", sha).stdout.split("\n"))
+    touched.discard("")
+    return touched
 
 
 def status(text):
@@ -78,24 +108,14 @@ class TestCardsClassified(unittest.TestCase):
                 self.assertIn("테스트·빌드:", text)
 
     def test_folded_work_is_untouched(self) -> None:
-        """TASK-42#2 TASK-42#B3: TASK-28 and DRAFT-14 are byte-identical to before the cleanup."""
-        before = TIPS["task/TASK-4"]
-        for pattern in ("backlog/tasks/task-28 - *.md", "backlog/drafts/draft-14 - *.md"):
-            with self.subTest(pattern=pattern):
-                path = os.path.relpath(glob.glob(os.path.join(REPO, pattern))[0], REPO)
-                self.assertEqual(git("diff", "--quiet", before, "HEAD", "--", path).returncode, 0)
+        """TASK-42#2 TASK-42#B3: TASK-28 and DRAFT-14 are byte-identical to before the cleanup (checked at the TASK-42 merge)."""
+        self.assertEqual(folded_paths_changed(REPO, TASK42_MERGE), [])
 
     def test_cleanup_commits_touch_only_backlog(self) -> None:
         """TASK-42#2 TASK-42#B4: commits made for TASK-42 (not the merged branches) change backlog/ and this test file only."""
-        log = git("log", "--no-merges", "--format=%H", f"{TIPS['task/TASK-4']}..HEAD", "--not",
-                  TIPS["task/TASK-25"], TIPS["task/TASK-20"]).stdout.split()
-        touched = set()
-        for sha in log:
-            touched.update(git("show", "--name-only", "--format=", sha).stdout.split("\n"))
-        touched.discard("")
+        touched = cleanup_touched(REPO, TASK42_MERGE)
         self.assertTrue(touched)
         self.assertTrue(all(p.startswith("backlog/") or p == "test_backlog_cleanup.py" for p in touched), touched)
-
 
 class TestMovedAndOwned(unittest.TestCase):
     def test_upkeep_cards_are_archived(self) -> None:
@@ -127,6 +147,46 @@ class TestVerifiedAndRecorded(unittest.TestCase):
         self.assertIn("passed", text)
         self.assertIn("PR", text)
         self.assertIn("task/TASK-42", text)  # PR source branch; the PR number is appended once it exists
+
+
+class TestPinnedToTask42Merge(unittest.TestCase):
+    """TASK-43: the cleanup checks end at the TASK-42 merge commit, not HEAD."""
+
+    def test_checks_end_at_the_task42_merge(self) -> None:
+        """TASK-43#1 TASK-43#B1: at the TASK-42 merge the folded files are unchanged and the cleanup touched backlog/ only."""
+        self.assertEqual(git("rev-parse", "--verify", f"{TASK42_MERGE}^{{commit}}").returncode, 0)
+        self.assertEqual(folded_paths_changed(REPO, TASK42_MERGE), [])
+        touched = cleanup_touched(REPO, TASK42_MERGE)
+        self.assertTrue(touched)
+        self.assertTrue(all(p.startswith("backlog/") or p == "test_backlog_cleanup.py" for p in touched), touched)
+
+    def test_later_changes_do_not_break_the_checks(self) -> None:
+        """TASK-43#2 TASK-43#B2: in a clone with a later TASK-28 status change and a code change, the pinned checks
+        still pass while the old HEAD-ended checks would fail."""
+        import shutil
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        try:
+            clone = os.path.join(tmp, "clone")
+            subprocess.run(["git", "clone", "-q", "--no-local", REPO, clone], check=True, capture_output=True)
+            subprocess.run(["git", "-C", clone, "checkout", "-q", TASK42_MERGE], check=True, capture_output=True)
+            task28 = glob.glob(os.path.join(clone, "backlog/tasks/task-28 - *.md"))[0]
+            with open(task28, "a", encoding="utf-8") as f:
+                f.write("\nlater note\n")
+            with open(os.path.join(clone, "source-header.py"), "a", encoding="utf-8") as f:
+                f.write("\n# later code change\n")
+            env = {**os.environ, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgsign",
+                   "GIT_CONFIG_VALUE_0": "false", "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null"}
+            subprocess.run(["git", "-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "commit", "-qam", "later"], check=True, capture_output=True, env=env)
+            self.assertEqual(folded_paths_changed(clone, TASK42_MERGE), [])
+            self.assertTrue(all(p.startswith("backlog/") or p == "test_backlog_cleanup.py"
+                                for p in cleanup_touched(clone, TASK42_MERGE)))
+            self.assertNotEqual(folded_paths_changed(clone, "HEAD"), [])
+            self.assertIn("source-header.py", cleanup_touched(clone, "HEAD"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # == Coverage ==
