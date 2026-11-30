@@ -1,10 +1,10 @@
 ---
 id: TASK-28
 title: '저장소별 .githooks 설치: source-header 플러그인으로 헤더 없는 커밋 차단 (파일럿 후 확대)'
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-11-06T12:11:00Z'
-updated_date: '2026-11-12T03:18:00Z'
+updated_date: '2026-11-30T00:14:00Z'
 labels:
   - source-header
   - rollout
@@ -65,3 +65,9 @@ central-docs-collector, omnivim, source-header, agent-orchestrator, claude-code-
 3. 파일럿 결과로 안내 문서를 쓰고, 나머지 10개 저장소에 저장소별로 .githooks 추가 PR을 만든다.
 4. 저장소마다 실측 출력을 카드에 기록한다.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-11-30 유저 결정: 내용은 그대로, 상태만 To Do 로 되돌림(착수 브랜치 없음, In Progress 로 남아 main 커밋을 막고 있었음). TASK-43 으로 정리 테스트를 TASK-42 병합 시점에 고정한 뒤 바꿨다.
+<!-- SECTION:NOTES:END -->
