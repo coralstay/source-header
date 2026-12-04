@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-11T11:29:00Z'
-updated_date: '2026-11-29T23:58:00Z'
+updated_date: '2026-12-04T03:51:00Z'
 labels:
   - source-header
   - followup
@@ -39,7 +39,7 @@ dev-toolchain PR #1(task/TASK-175)을 기준으로 한다(병합 전이면 그 �
 - [x] #1 scripts/lib.sh에서 표식 지점을 설명하는 주석을 해당 노트의 설명으로 옮기고 원 주석 줄을 지운다(구분선·지시 주석·자명한 주석은 그대로)
 - [x] #2 scripts/install/00_select.sh에 같은 변환을 한다
 - [x] #3 두 파일의 코드가 바뀌지 않았다: bash -n 통과, shfmt -mn으로 주석을 걷어낸 구조가 변환 전과 같다
-- [ ] #4 옮긴 주석의 내용이 노트에 있다: 지운 주석 줄마다 노트 텍스트에서 단어 일치율을 검사해 낮은 줄 목록을 검토하고 정리한다
+- [x] #4 옮긴 주석의 내용이 노트에 있다: 지운 주석 줄마다 노트 텍스트에서 단어 일치율을 검사해 낮은 줄 목록을 검토하고 정리한다
 <!-- AC:END -->
 
 ## Definition of Done
@@ -87,4 +87,7 @@ dev-toolchain PR #1(task/TASK-175)을 기준으로 한다(병합 전이면 그 �
 - 2026-11-22 TASK-42 분류: 아직 남은 일(AC #4 옮긴 주석 단어 일치율 검토만 남음). dev-toolchain 은 Claude 담당
 
 2026-11-30 유저 결정: To Do 로 되돌림(AC #4 남음). 같은 파일을 다루는 주석 4절 적용 카드(dev-toolchain)에서 함께 끝내거나 그때 보관한다.
+
+2026-12-04 AC #4 확인(dev-toolchain TASK-180, PR #9 병합): 4f7331d 에서 지운 주석의 단어 일치율 lib.sh 248줄 평균 33% · 00_select.sh 61줄 평균 37% — 영어 주석을 한국어 노트로 다시 써서 낮다. 낮은 줄의 개념 9개(재시도 · backoff, 고아 프로세스, 버퍼링, 캐시, 잠금, raw 모드, --all, EXIT trap 종료 상태 보존, 비대화형 · CI)를 노트에서 모두 찾았다. 정보 손실은 발견하지 못했다(전수 의미 대조는 안 함). 검증 기록: dev-toolchain backlog/tasks/task-180 Notes.
+처리: 작업이 다른 저장소(dev-toolchain)에서 끝나 이 저장소 테스트에 TASK-27 표식이 없으므로 Done 게이트 대신 보관한다.
 <!-- SECTION:NOTES:END -->
