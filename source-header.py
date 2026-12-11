@@ -7,15 +7,15 @@
 # status: draft
 # task: TASK-1
 # created_date: '2026-10-31'
-# updated_date: '2026-10-31'
+# updated_date: '2026-12-11'
 # ---
 # [왜] 프로젝트 상태 · 소스 관리의 SSOT 를 소스 파일 머리 주석에 두기로 했는데(TASK-1), 헤더가 빠지거나
 #   날짜 · 라이선스 · 상태가 틀려도 알아챌 방법이 없었다. 기존 린터(ruff 등)는 헤더 내용을 모른다.
 # [동작] 입력: 파일 · 디렉터리(또는 --staged · --since)와 .source-header.json → 처리: 확장자별 주석 접두사로
 #   헤더를 찾아 YAML 로 읽고 RULES(H · F · S · D · L · B · Q · N 코드)를 적용, init · fix 는 git 에서 날짜 ·
 #   작성자를 유도 → 출력: `path:line: level: message (code)` 줄, 오류가 있으면 exit 1
-# [확인] test_source_header.py(TASK-1 ~ TASK-44)와 이 저장소 `lint --strict` 0. 저장소 적용은 TASK-4 · 5 · 6 ·
-#   12 · 13 · 15(Done)에서 실사용했다.
+# [확인] test_source_header.py(TASK-1 ~ TASK-44) · test_properties_and_regressions.py(프로퍼티·회귀·2회
+#   멱등성)와 이 저장소 `lint --strict` 0. 저장소 적용은 TASK-4 · 5 · 6 · 12 · 13 · 15(Done)에서 실사용했다.
 # [한계] 표준 라이브러리만 쓰는 간이 YAML 파서(agile-hooks 사본)라 YAML 전체를 다루지 않는다. 확장자 없는
 #   파일 · vim script · Terraform 은 대상이 아니다(DRAFT-9). 4절은 있는지 · 순서만 보고 내용이 사실인지는
 #   보지 않는다.
@@ -196,13 +196,25 @@ def header_start(lines: list[str], prefix: str) -> int:
 
 def _unprefix(line: str, prefix: str) -> str | None:
     """`<prefix> text`에서 text를 꺼낸다. 접두사가 아니면 None(헤더 밖)."""
-    if not prefix:
-        return line
     stripped = line.rstrip("\r")
+    if not prefix:
+        return stripped
     if stripped == prefix:
         return ""
     if stripped.startswith(prefix + " "):
         return stripped[len(prefix) + 1:]
+    return None
+
+
+def header_opened(text: str, path) -> int | None:
+    """헤더 시작 위치에 여는 `---`가 있으면 1부터 줄 번호, 없으면 None."""
+    prefix = prefix_for(path)
+    if prefix is None:
+        return None
+    lines = text.split("\n")
+    i = header_start(lines, prefix)
+    if i < len(lines) and (_unprefix(lines[i], prefix) or "").strip() == "---":
+        return i + 1
     return None
 
 
@@ -240,7 +252,9 @@ def _needs_quote(value: str) -> bool:
         return True
     if value in (">-", ">", "|", "|-") or value[0] in "'\"[{&*!%@`|>":
         return True
-    if value.startswith(("- ", "#")) or value == "-" or " #" in value:
+    if value.startswith(("- ", "#")) or value == "-" or " #" in value or "\t#" in value:
+        return True
+    if any(ch in "'\"" and (i == 0 or value[i - 1] in " \t[,:-") for i, ch in enumerate(value)):
         return True
     return bool(DATE_RE.match(value))
 
@@ -253,9 +267,18 @@ def render_value(value) -> str:
 
 
 def render_scalar(value: str) -> str:
-    if _needs_quote(value):
-        return "'" + value.replace("'", "''") + "'"
-    return value
+    clean = re.sub(r"\r\n|\r|\n", " ", value)
+    if _needs_quote(clean):
+        return "'" + clean.replace("'", "''") + "'"
+    return clean
+
+
+def _render_field_lines(key: str, value) -> list[str]:
+    """필드 하나를 YAML 줄 목록으로. 쉼표가 든 리스트는 블록 리스트로 쓴다."""
+    if isinstance(value, list) and any("," in v for v in value):
+        # 인라인 리스트는 쉼표로 나뉘므로 쉼표가 든 항목은 블록 리스트로 쓴다.
+        return [f"{key}:", *(f"  - {render_scalar(v)}" for v in value)]
+    return [f"{key}: {render_value(value)}"]
 
 
 def render_header(fields: dict, prefix: str) -> str:
@@ -265,13 +288,7 @@ def render_header(fields: dict, prefix: str) -> str:
     keys = [k for k in FIELD_ORDER if k in fields] + [k for k in fields if k not in FIELD_ORDER]
     lines = ["---"]
     for key in keys:
-        value = fields[key]
-        if isinstance(value, list) and any("," in v for v in value):
-            # 인라인 리스트는 쉼표로 나뉘므로 쉼표가 든 항목은 블록 리스트로 쓴다.
-            lines.append(f"{key}:")
-            lines.extend(f"  - {render_scalar(v)}" for v in value)
-        else:
-            lines.append(f"{key}: {render_value(value)}")
+        lines.extend(_render_field_lines(key, fields[key]))
     lines.append("---")
     if not prefix:
         return "\n".join(lines) + "\n"
@@ -472,58 +489,39 @@ def valid_spdx(expr: str) -> bool:
         return False
     tokens = SPDX_TOKEN_RE.findall(expr)
     pos = 0
-
-    def peek():
-        return tokens[pos] if pos < len(tokens) else None
-
-    def take():
-        nonlocal pos
-        pos += 1
-        return tokens[pos - 1]
-
-    def atom() -> bool:
-        tok = peek()
-        if tok is None:
-            return False
-        if tok == "(":
-            take()
-            if not or_expr() or peek() != ")":
+    depth = 0
+    expect_atom = True
+    while pos < len(tokens):
+        tok = tokens[pos]
+        if expect_atom:
+            if tok == "(":
+                depth += 1
+                pos += 1
+                continue
+            if tok == ")" or tok.upper() in ("AND", "OR", "WITH"):
                 return False
-            take()
-            return True
-        if tok.upper() in ("AND", "OR", "WITH") or tok == ")":
-            return False
-        take()
-        ident = tok.removesuffix("+")
-        if ident.lower() not in SPDX_IDS and not LICENSE_REF_RE.match(ident):
-            return False
-        if (peek() or "").upper() == "WITH":
-            take()
-            exc = peek()
-            if exc is None or exc.lower() not in SPDX_EXCEPTIONS:
+            ident = tok.removesuffix("+")
+            if ident.lower() not in SPDX_IDS and not LICENSE_REF_RE.match(ident):
                 return False
-            take()
-        return True
-
-    def and_expr() -> bool:
-        if not atom():
-            return False
-        while (peek() or "").upper() == "AND":
-            take()
-            if not atom():
+            pos += 1
+            if pos < len(tokens) and tokens[pos].upper() == "WITH":
+                pos += 1
+                if pos >= len(tokens) or tokens[pos].lower() not in SPDX_EXCEPTIONS:
+                    return False
+                pos += 1
+            expect_atom = False
+        else:
+            if tok == ")":
+                depth -= 1
+                if depth < 0:
+                    return False
+                pos += 1
+            elif tok.upper() in ("AND", "OR"):
+                pos += 1
+                expect_atom = True
+            else:
                 return False
-        return True
-
-    def or_expr() -> bool:
-        if not and_expr():
-            return False
-        while (peek() or "").upper() == "OR":
-            take()
-            if not and_expr():
-                return False
-        return True
-
-    return or_expr() and pos == len(tokens)
+    return not expect_atom and depth == 0
 
 
 def spdx_ids(expr: str) -> set[str]:
@@ -671,10 +669,11 @@ def rule_markers(fields, ctx):
     prefix = ctx.header.prefix
     if not prefix:
         return []
+    text = ctx.text.replace("\r\n", "\n")
     divider = re.compile(rf"^{re.escape(prefix)} {re.escape(NOTES_DIVIDER)}[ \t]*$", re.MULTILINE)
-    found = list(divider.finditer(ctx.text))
-    cut = found[-1].start() if found else len(ctx.text)
-    body, notes = ctx.text[:cut], ctx.text[cut:]
+    found = list(divider.finditer(text))
+    cut = found[-1].start() if found else len(text)
+    body, notes = text[:cut], text[cut:]
     marks = [int(n) for n in re.findall(rf"{re.escape(prefix)} ---- (\d+)[ \t]*$", body, re.MULTILINE)]
     entries = [int(n) for n in re.findall(rf"^{re.escape(prefix)} (\d+) \S", notes, re.MULTILINE)]
     if not marks and not entries:
@@ -696,12 +695,9 @@ def lint_text(text: str, path: str, ctx: LintContext) -> list[Finding]:
     """파일 텍스트 하나에 RULES를 모두 적용한다. 헤더가 없으면 H001/H002 하나만 보고한다."""
     header = extract_header(text, path)
     if header is None:
-        prefix = prefix_for(path) or ""
-        lines = text.split("\n")
-        i = header_start(lines, prefix)
-        opened = i < len(lines) and (_unprefix(lines[i], prefix) or "").strip() == "---"
-        if opened:
-            return [Finding(path, i + 1, "error", "H002", "header block is not closed")]
+        opened = header_opened(text, path)
+        if opened is not None:
+            return [Finding(path, opened, "error", "H002", "header block is not closed")]
         return [Finding(path, 1, "error", "H001", "source header is missing")]  # ---- 7
     ctx.header = header
     ctx.text = text
@@ -723,7 +719,10 @@ def repo_root(cwd: Path) -> Path:
 def git(args: list[str], cwd: Path) -> str | None:
     """git 명령 출력. 실패(저장소 아님, 파일 없음 등)하면 None."""
     try:
-        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)  # ---- 8
+        res = subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", check=False,
+        )  # ---- 8
     except FileNotFoundError:
         return None
     return res.stdout if res.returncode == 0 else None
@@ -759,6 +758,10 @@ def glob_re(pattern: str) -> re.Pattern:
     return re.compile("".join(out) + r"\Z")
 
 
+class ConfigError(ValueError):
+    """잘못된 .source-header.json 설정."""
+
+
 @dataclass
 class Workspace:
     """한 번 실행하는 동안의 위치 정보와 설정. 경로는 모두 resolve해서 비교한다(macOS /private 등)."""
@@ -775,7 +778,18 @@ class Workspace:
         config = {}
         path = root / CONFIG_NAME
         if path.is_file():
-            config = json.loads(path.read_text(encoding="utf-8"))
+            try:
+                config = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"{CONFIG_NAME}: invalid JSON: {exc}") from exc
+            if not isinstance(config, dict):
+                raise ConfigError(f"{CONFIG_NAME}: top-level value must be a JSON object")
+            for key in ("include", "exclude"):
+                if key in config and (
+                    not isinstance(config[key], list)
+                    or not all(isinstance(g, str) for g in config[key])
+                ):
+                    raise ConfigError(f"{CONFIG_NAME}: '{key}' must be a list of glob strings")
         # 설정 파일의 키는 기본값을 대체한다. .git은 언제나 제외한다.
         include = [glob_re(g) for g in config.get("include", DEFAULT_INCLUDE)]  # ---- 9
         exclude = [glob_re(g) for g in [*config.get("exclude", DEFAULT_EXCLUDE), ".git/**",
@@ -841,6 +855,8 @@ def walk_targets(paths: list[str], ws: Workspace, missing: list | None = None) -
                 missing.append(raw)
             continue
         for path in files:
+            if not path.is_file():
+                continue
             rel = ws.rel(path)
             if rel in seen or not ws.selected(rel):
                 continue
@@ -969,7 +985,7 @@ def derive_fields(ws: Workspace, rel: str, license_: str | None) -> dict:
     --license > 저장소 LICENSE > NOASSERTION(lint가 B5로 잡아 사람이 채우게 한다)."""
     created = git_created_date(ws.root, rel) or today()
     updated = git_last_date(ws.root, rel) or today()
-    authors = git_authors(ws.root, rel) or [git_user(ws.root) or os.environ.get("USER", "unknown")]
+    authors = git_authors(ws.root, rel) or [git_user(ws.root) or os.environ.get("USER") or "unknown"]
     return {
         "title": PurePath(rel).stem,
         "description": "",
@@ -986,20 +1002,30 @@ def insert_header(text: str, path, fields: dict) -> str:
     prefix = prefix_for(path) or ""
     lines = text.split("\n")
     i = header_start(lines, prefix)
-    block = render_header(fields, prefix).rstrip("\n").split("\n")
+    eol = "\r" if "\r\n" in text else ""
+    block = [line + eol for line in render_header(fields, prefix).rstrip("\n").split("\n")]
     return "\n".join(lines[:i] + block + lines[i:])
 
 
 def cmd_init(args) -> int:
     """헤더가 없는 파일에만 넣는다. 이미 있으면 건드리지 않으므로 몇 번을 돌려도 같다."""
     ws = Workspace.load()
-    for t in walk_targets(args.paths or ["."], ws):
+    missing: list[str] = []
+    targets = walk_targets(args.paths or ["."], ws, missing)
+    if missing:
+        return 2
+    status = 0
+    for t in targets:
         if extract_header(t.text, t.rel) is not None:
             continue  # ---- 13
+        if header_opened(t.text, t.rel) is not None:
+            print(f"source-header: {t.display}: header block is not closed; skipped", file=sys.stderr)
+            status = 1
+            continue
         fields = derive_fields(ws, t.rel, args.license)
         (ws.root / t.rel).write_text(insert_header(t.text, t.rel, fields), encoding="utf-8")
         print(f"{t.display}: header added")
-    return 0
+    return status
 
 
 # --- fix ---
@@ -1020,14 +1046,38 @@ def set_field(text: str, path, key: str, value) -> str:
     if header is None:
         return text
     lines = text.split("\n")
-    rendered = f"{key}: {render_value(value)}"
-    if key in header.lines:
-        i = header.lines[key] - 1
-        inner = _unprefix(lines[i], header.prefix) or ""
-        comment = inner[len(strip_yaml_comment(inner)):]  # ---- 15
-        lines[i] = (f"{header.prefix} " if header.prefix else "") + rendered + comment
-    else:
-        lines.insert(header.end - 1, (f"{header.prefix} " if header.prefix else "") + rendered)
+    lead = f"{header.prefix} " if header.prefix else ""
+    rendered_lines = _render_field_lines(key, value)
+    first_idx: int | None = None
+    comment = ""
+    eol = "\r" if lines[header.end - 1].endswith("\r") else ""
+    to_delete: set[int] = set()
+    current_key: str | None = None
+    for idx in range(header.start, header.end - 1):
+        inner = _unprefix(lines[idx], header.prefix) or ""
+        stripped = strip_yaml_comment(inner)
+        m = KEY_RE.match(stripped)
+        if m:
+            current_key = m.group(1)
+            if current_key == key:
+                if first_idx is None:
+                    first_idx = idx
+                    comment = inner[len(stripped):]  # ---- 15
+                    eol = "\r" if lines[idx].endswith("\r") else ""
+                else:
+                    to_delete.add(idx)
+        elif current_key == key and stripped.strip():
+            to_delete.add(idx)
+    new_lines = [lead + rendered_lines[0] + comment + eol, *(lead + ln + eol for ln in rendered_lines[1:])]
+    if first_idx is not None:
+        out: list[str] = []
+        for idx, line in enumerate(lines):
+            if idx == first_idx:
+                out.extend(new_lines)
+            elif idx not in to_delete:
+                out.append(line)
+        return "\n".join(out)
+    lines[header.end - 1:header.end - 1] = new_lines
     return "\n".join(lines)
 
 
@@ -1079,8 +1129,12 @@ def cmd_fix(args) -> int:
 def cmd_status(args) -> int:
     """헤더를 모아 상태 표를 낸다. 파일이 SSOT이므로 이 표가 곧 프로젝트 상태 조회다."""
     ws = Workspace.load()
+    missing: list[str] = []
+    targets = walk_targets(args.paths or ["."], ws, missing)
+    if missing:
+        return 2
     rows = []
-    for t in sorted(walk_targets(args.paths or ["."], ws), key=lambda t: t.display):
+    for t in sorted(targets, key=lambda t: t.display):
         header = extract_header(t.text, t.rel)
         if header is None:
             continue
@@ -1108,7 +1162,7 @@ def cmd_new(args) -> int:
     if prefix_for(path) is None:
         print(f"source-header: {args.path}: no comment syntax for this file type", file=sys.stderr)
         return 2
-    if path.exists():
+    if path.exists() or path.is_symlink():
         print(f"source-header: {args.path}: already exists", file=sys.stderr)
         return 1
     rel = ws.rel(path.parent.resolve() / path.name) or path.name
@@ -1188,7 +1242,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ConfigError as exc:
+        print(f"source-header: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
