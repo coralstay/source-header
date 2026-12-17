@@ -47,7 +47,11 @@ from source_header_core.model import (
     contains_surrogate,
     sanitize_terminal_text,
 )
-from source_header_core.pipe_io import read_pipe_paths
+from source_header_core.pipe_io import (
+    format_lint_json,
+    format_status_json,
+    read_pipe_paths,
+)
 from source_header_core.ports import (
     ClockPort,
     DocumentLinter,
@@ -103,22 +107,31 @@ def _resolve_output_format(args: argparse.Namespace) -> str:
     return str(getattr(args, "output_format", None) or "text")
 
 
+def _is_stdin_pipe_mode(args: argparse.Namespace) -> bool:
+    return getattr(args, "files_from", None) == "-" or bool(getattr(args, "from_stdin", False))
+
+
 def _resolve_input_paths(args: argparse.Namespace) -> tuple[str, ...]:
     base_paths = list(args.paths or ())
-    files_from = getattr(args, "files_from", None)
-    if files_from == "-" or bool(getattr(args, "from_stdin", False)):
+    if _is_stdin_pipe_mode(args):
         base_paths.extend(read_pipe_paths(sys.stdin))
     return tuple(base_paths)
 
 
 def execute_lint_command(args: argparse.Namespace, dependencies: ServiceDependencies) -> int:
     """파싱된 lint 인자를 LintRequest로 변환해 LintService를 실행한다."""
+    resolved_paths = _resolve_input_paths(args)
+    output_format = _resolve_output_format(args)
+    if _is_stdin_pipe_mode(args) and not resolved_paths:
+        if output_format == "json":
+            print(format_lint_json((), strict=bool(args.strict), failed=False), file=dependencies.stdout)
+        return 0
     request = LintRequest(
-        paths=_resolve_input_paths(args),
+        paths=resolved_paths,
         staged=bool(args.staged),
         since=args.since,
         strict=bool(args.strict),
-        output_format=_resolve_output_format(args),
+        output_format=output_format,
     )
     return LintService(dependencies).run(request, Path.cwd())
 
@@ -140,11 +153,19 @@ def execute_fix_command(args: argparse.Namespace, dependencies: ServiceDependenc
 
 def execute_status_command(args: argparse.Namespace, dependencies: ServiceDependencies) -> int:
     """파싱된 status 인자를 StatusRequest로 변환해 StatusService를 실행한다."""
+    resolved_paths = _resolve_input_paths(args)
+    output_format = _resolve_output_format(args)
+    if _is_stdin_pipe_mode(args) and not resolved_paths:
+        if output_format == "json":
+            print(format_status_json(()), file=dependencies.stdout)
+        elif output_format != "ndjson":
+            print(format_status_table(()), file=dependencies.stdout)
+        return 0
     request = StatusRequest(
-        paths=_resolve_input_paths(args),
+        paths=resolved_paths,
         status_filter=args.status,
         task_filter=args.task,
-        output_format=_resolve_output_format(args),
+        output_format=output_format,
     )
     return StatusService(dependencies).run(request, Path.cwd())
 
