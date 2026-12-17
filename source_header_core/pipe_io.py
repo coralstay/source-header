@@ -96,19 +96,21 @@ def format_status_json(rows: Sequence[StatusRow]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+def format_status_ndjson_record(row: StatusRow) -> str:
+    """단일 StatusRow를 줄바꿈 구분 JSON(NDJSON) 1줄로 직렬화한다."""
+    record: dict[str, object] = {
+        "schema_version": PIPE_SCHEMA_VERSION,
+        "tool": PIPE_TOOL_NAME,
+        "command": "status",
+        "verdict": "PASS",
+        **_serialize_status_row(row),
+    }
+    return json.dumps(record, ensure_ascii=False)
+
+
 def format_status_ndjson(rows: Sequence[StatusRow]) -> str:
     """Status 수집 결과를 줄바꿈 구분 JSON(NDJSON) 스트림으로 직렬화한다."""
-    rendered_lines: list[str] = []
-    for row in rows:
-        record: dict[str, object] = {
-            "schema_version": PIPE_SCHEMA_VERSION,
-            "tool": PIPE_TOOL_NAME,
-            "command": "status",
-            "verdict": "PASS",
-            **_serialize_status_row(row),
-        }
-        rendered_lines.append(json.dumps(record, ensure_ascii=False))
-    return "\n".join(rendered_lines)
+    return "\n".join(format_status_ndjson_record(row) for row in rows)
 
 
 def _extract_path_from_mapping(record: dict[str, object]) -> str | None:

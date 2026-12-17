@@ -70,6 +70,7 @@ from source_header_core.pipe_io import (
     format_lint_json,
     format_status_json,
     format_status_ndjson,
+    format_status_ndjson_record,
 )
 from source_header_core.ports import (
     ClockPort,
@@ -661,37 +662,46 @@ class StatusService:
             return
         _emit(self._dependencies.stdout, format_status_table(rows))
 
+    def _build_status_row(self, target_path: TargetPath, request: StatusRequest) -> StatusRow | None:
+        head_bytes = self._dependencies.filesystem.read_head_bytes(
+            target_path.filesystem_path, OVERSIZED_HEAD_BYTES
+        )
+        header = extract_header(decode_document(head_bytes).text, target_path.repo_relative_path)
+        if header is None:
+            return None
+        fields = header.fields
+        status_text = str(fields.get("status") or "-")
+        task_text = str(fields.get("task") or "-")
+        if request.status_filter is not None and status_text != request.status_filter:
+            return None
+        if request.task_filter is not None and task_text.upper() != request.task_filter.upper():
+            return None
+        return StatusRow(
+            status=status_text,
+            display_path=target_path.display_path,
+            task=task_text,
+            updated_date=str(fields.get("updated_date") or "-"),
+        )
+
     def run(self, request: StatusRequest, cwd: Path) -> int:
-        """대상 파일의 헤더 상태를 수집해 필터링된 표로 출력하고 종료 코드를 반환한다."""
+        """대상 파일의 헤더 상태를 수집해 필터링된 표 또는 스트리밍 NDJSON으로 출력한다."""
         workspace = WorkspaceConfig.from_ports(cwd, self._dependencies.vcs, self._dependencies.filesystem)
         walk_outcome = discover_target_paths(list(request.paths) or ["."], workspace, self._dependencies.filesystem)
         _emit_walk_diagnostics(walk_outcome.errors, walk_outcome.warnings, self._dependencies.stderr)
         if walk_outcome.errors:
             return int(ExitCode.USAGE_OR_CONFIG_ERROR)
+        stream_ndjson = request.output_format == "ndjson"
         rows: list[StatusRow] = []
         for target_path in sorted(walk_outcome.target_paths, key=lambda entry: entry.display_path):
-            head_bytes = self._dependencies.filesystem.read_head_bytes(
-                target_path.filesystem_path, OVERSIZED_HEAD_BYTES
-            )
-            header = extract_header(decode_document(head_bytes).text, target_path.repo_relative_path)
-            if header is None:
+            row = self._build_status_row(target_path, request)
+            if row is None:
                 continue
-            fields = header.fields
-            status_text = str(fields.get("status") or "-")
-            task_text = str(fields.get("task") or "-")
-            if request.status_filter is not None and status_text != request.status_filter:
-                continue
-            if request.task_filter is not None and task_text.upper() != request.task_filter.upper():
-                continue
-            rows.append(
-                StatusRow(
-                    status=status_text,
-                    display_path=target_path.display_path,
-                    task=task_text,
-                    updated_date=str(fields.get("updated_date") or "-"),
-                )
-            )
-        self._emit_status_rows(rows, request.output_format)
+            if stream_ndjson:
+                print(format_status_ndjson_record(row), file=self._dependencies.stdout, flush=True)
+            else:
+                rows.append(row)
+        if not stream_ndjson:
+            self._emit_status_rows(rows, request.output_format)
         return int(ExitCode.OK)
 
 
