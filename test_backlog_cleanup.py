@@ -44,7 +44,12 @@ MOVED_TO_UPKEEP = ["task-17", "task-18", "task-19", "task-20", "task-21", "task-
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["git", "-c", "core.quotepath=false", "-C", REPO, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def card_text(task_id, folder="backlog/tasks"):
@@ -56,7 +61,12 @@ def card_text(task_id, folder="backlog/tasks"):
 
 
 def _git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["git", "-c", "core.quotepath=false", "-C", repo, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 def folded_paths_changed(repo, end):

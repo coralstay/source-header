@@ -58,7 +58,7 @@ def _serialize_status_row(row: StatusRow) -> dict[str, object]:
 
 
 def format_lint_json(findings: Sequence[Finding], *, strict: bool, failed: bool) -> str:
-    """lint 진단 결과를 AE-01 표준 RFC 8259 JSON 봉투로 직렬화한다."""
+    """Lint 진단 결과를 AE-01 표준 RFC 8259 JSON 봉투로 직렬화한다."""
     error_count = sum(1 for item in findings if item.level is Severity.ERROR)
     warning_count = sum(1 for item in findings if item.level is Severity.WARNING)
     if failed or error_count > 0:
@@ -84,7 +84,7 @@ def format_lint_json(findings: Sequence[Finding], *, strict: bool, failed: bool)
 
 
 def format_status_json(rows: Sequence[StatusRow]) -> str:
-    """status 수집 결과를 AE-01 표준 RFC 8259 JSON 봉투로 직렬화한다."""
+    """Status 수집 결과를 AE-01 표준 RFC 8259 JSON 봉투로 직렬화한다."""
     payload = {
         "schema_version": PIPE_SCHEMA_VERSION,
         "tool": PIPE_TOOL_NAME,
@@ -97,7 +97,7 @@ def format_status_json(rows: Sequence[StatusRow]) -> str:
 
 
 def format_status_ndjson(rows: Sequence[StatusRow]) -> str:
-    """status 수집 결과를 줄바꿈 구분 JSON(NDJSON) 스트림으로 직렬화한다."""
+    """Status 수집 결과를 줄바꿈 구분 JSON(NDJSON) 스트림으로 직렬화한다."""
     rendered_lines: list[str] = []
     for row in rows:
         record: dict[str, object] = {
@@ -173,7 +173,7 @@ def _parse_pipe_text_to_paths(raw_text: str) -> tuple[str, ...]:
 
 
 def read_pipe_paths(stdin_stream: TextIO, *, max_bytes: int = MAX_PIPE_STDIN_BYTES) -> tuple[str, ...]:
-    """stdin 파이프에서 경로 줄·JSON 봉투·NDJSON 스트림을 유계 읽기해 경로 튜플을 반환한다."""
+    """Stdin 파이프에서 경로 줄·JSON 봉투·NDJSON 스트림을 유계 읽기해 경로 튜플을 반환한다."""
     chunks: list[str] = []
     total_bytes = 0
     while True:
