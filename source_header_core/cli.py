@@ -106,7 +106,7 @@ def _resolve_output_format(args: argparse.Namespace) -> str:
 def _resolve_input_paths(args: argparse.Namespace) -> tuple[str, ...]:
     base_paths = list(args.paths or ())
     files_from = getattr(args, "files_from", None)
-    if files_from == "-":
+    if files_from == "-" or bool(getattr(args, "from_stdin", False)):
         base_paths.extend(read_pipe_paths(sys.stdin))
     return tuple(base_paths)
 
@@ -208,7 +208,8 @@ def _add_lint_subparser(
     source_group = subparser.add_mutually_exclusive_group()
     source_group.add_argument("--staged", action="store_true", help="인덱스에 stage된 내용을 검사")
     source_group.add_argument("--since", metavar="REF", help="REF 이후 바뀐 파일만 검사(CI용)")
-    source_group.add_argument("--files-from", choices=("-",), help="stdin 파이프(줄·JSON·NDJSON)에서 검사 경로 수신")
+    source_group.add_argument("--files-from", choices=("-",), help="하위 호환 별칭: stdin 파이프('-')에서 검사 경로 수신")
+    source_group.add_argument("--from-stdin", action="store_true", help="stdin 파이프(줄·JSON·NDJSON)에서 검사 경로 수신")
     subparser.add_argument("--strict", action="store_true", help="모르는 필드·4절·표식도 오류로")
     subparser.add_argument("--format", choices=("text", "json"), default="text", dest="output_format", help="출력 형식")
     subparser.add_argument("--json", action="store_true", dest="output_json", help="--format json 별칭")
@@ -233,7 +234,8 @@ def _add_remaining_subparsers(
     status_parser.add_argument("paths", nargs="*", help="파일·디렉터리(재귀). 기본은 현재 디렉터리")
     status_parser.add_argument("--status", choices=STATUSES, help="이 status만")
     status_parser.add_argument("--task", help="이 task ID만(대소문자 무시)")
-    status_parser.add_argument("--files-from", choices=("-",), help="stdin 파이프(줄·JSON·NDJSON)에서 대상 경로 수신")
+    status_parser.add_argument("--files-from", choices=("-",), help="하위 호환 별칭: stdin 파이프('-')에서 대상 경로 수신")
+    status_parser.add_argument("--from-stdin", action="store_true", help="stdin 파이프(줄·JSON·NDJSON)에서 대상 경로 수신")
     status_parser.add_argument(
         "--format", choices=("text", "json", "ndjson"), default="text", dest="output_format", help="출력 형식"
     )
@@ -260,7 +262,25 @@ def build_parser(
     resolved_handlers = dict(_default_handlers())
     if handlers:
         resolved_handlers.update(handlers)
-    parser = argparse.ArgumentParser(prog="source-header", description=CLI_DESCRIPTION, **_parser_color_kwargs())
+    parser = argparse.ArgumentParser(
+        prog="source-header",
+        description=CLI_DESCRIPTION,
+        epilog=(
+            "Examples:\n"
+            "  source-header lint --strict --json .\n"
+            "  source-header status --format ndjson . | req-lint check --from-stdin --strict --json\n\n"
+            "Common Subcommand Flags: --format text|json|ndjson, --json, --from-stdin, --strict\n\n"
+            "Exit Codes:\n"
+            "  0    정상 완료 또는 검증 통과\n"
+            "  1    헤더 규칙 위반 또는 실행 실패\n"
+            "  2    인자 문법 오류 · 설정/인코딩 오류\n"
+            "  130  SIGINT 중단  |  141  SIGPIPE 조기 종료\n\n"
+            "Environment:\n"
+            "  NO_COLOR   비어 있지 않은 값 설정 시 ANSI 제어문자 출력 금지"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        **_parser_color_kwargs(),
+    )
     parser.add_argument(
         "-V",
         "--version",
