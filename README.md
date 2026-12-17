@@ -6,7 +6,7 @@ license: AGPL-3.0-only
 status: draft
 task: TASK-1
 created_date: '2026-10-31'
-updated_date: '2026-10-31'
+updated_date: '2026-12-12'
 ---
 
 # source-header
@@ -15,10 +15,13 @@ updated_date: '2026-10-31'
 `source-header`는 파일 맨 위 주석 안의 YAML 헤더(Backlog.md 필드 관례)를 검사하고, git에서
 알 수 있는 값을 채우고, 커밋 때 `updated_date`를 맞춘다.
 
-- 단일 파일 `source-header.py`, 표준 라이브러리만 쓴다(Python 3.12 + git).
-- 헤더 파서는 agile-hooks `scripts/work_order.py`의 `parse_frontmatter` 사본이다. 원본과 같은
-  결과를 내는지 테스트가 확인한다.
-- 이 저장소에는 아직 `LICENSE` 파일이 없다. 헤더는 다른 저장소들과 같은 `AGPL-3.0-only`를 쓴다.
+- 핵심 로직은 5계층 Clean Architecture 패키지(`source_header_core/`)로 분리되어 있고,
+  `source-header.py`가 실행 진입점 및 하위 호환 Strangler Facade 역할을 한다.
+  외부 의존성 없이 Python 3.9+ 표준 라이브러리와 git만 쓴다(dev-toolchain decision-26).
+- 헤더 파서(`source_header_core/frontmatter_compat.py`)는 agile-hooks `scripts/work_order.py`의
+  `parse_frontmatter` 사본 규약을 따른다. 원본과 같은 결과를 내는지 테스트가 확인한다.
+- 이 저장소의 라이선스는 [LICENSE](LICENSE)(GNU AGPL v3.0 원문)이며, 모든 소스 파일 헤더는
+  `AGPL-3.0-only`를 쓴다.
 
 ## 헤더 형식
 
@@ -116,7 +119,9 @@ shebang·encoding 줄 다음에, 언어의 주석 접두사를 붙인 `---` YAML
 
 ## 규칙
 
-출력은 `path:line: level: message (code)`이고, 오류가 하나라도 있으면 exit 1이다.
+출력은 `path:line: level: message (code)`이고, 규칙 위반·실행 오류가 하나라도 있으면 exit 1,
+잘못된 인자·`.source-header.json` 설정·경로·권한 오류(`ExitCode.USAGE_OR_CONFIG_ERROR`)면 exit 2,
+정상이면 exit 0이다.
 
 | 코드 | 수준 | 내용 |
 |---|---|---|
@@ -127,6 +132,7 @@ shebang·encoding 줄 다음에, 언어의 주석 접두사를 붙인 `---` YAML
 | F003 | error | authors · reviewers · labels가 리스트가 아니다 |
 | F004 | error | 스칼라여야 하는 필드가 리스트다 |
 | F005 | error (description만 warning) | 필수 필드 값이 비었다 |
+| F006 | error | 헤더 안에 같은 필드가 중복 선언됐다 |
 | S001 | error | status가 정해진 다섯 값이 아니다 |
 | D001 | error | 날짜 형식이 틀렸거나 없는 날짜다 |
 | Q001 | warning (`--strict`면 error) | 헤더 바로 아래 4절([왜] [동작] [확인] [한계])이 없거나 순서가 틀렸다. md · toml · yml · yaml은 대상이 아니다 |
@@ -166,8 +172,9 @@ MPL-2.0, BSD-3/2-Clause, MIT, ISC, Unlicense 본문 첫머리와 `SPDX-License-I
 ## 사용법
 
 ```sh
+source-header --version                # 버전 출력(-V 동일) 후 exit 0
 source-header lint [paths...]          # 파일·디렉터리(재귀) 검사. 기본은 현재 디렉터리
-source-header lint --strict .          # 모르는 필드도 오류
+source-header lint --strict .          # 모르는 필드·4절·표식도 오류
 source-header lint --staged            # 인덱스(git show :path)의 커밋될 내용 검사 + B8
 source-header lint --since origin/main # CI: 그 ref 이후 바뀐 파일만
 source-header init [paths...] [--license SPDX]   # 헤더 없는 파일에 git 유도 헤더 삽입(멱등)
@@ -176,6 +183,9 @@ source-header status [--status published] [--task TASK-1]   # STATUS·FILE·TASK
 source-header new path/to/file.py --title 이름 [--task TASK-1] [--description 설명] [--license SPDX]
 source-header hook pre-commit          # git pre-commit 진입점: fix --staged → lint --staged
 ```
+
+종료 코드: `0` 통과, `1` 규칙 위반·실행 오류, `2` 사용법·설정(`.source-header.json`)·경로·권한
+오류(`USAGE_OR_CONFIG_ERROR`), `130` SIGINT 중단, `141` SIGPIPE 조기 종료.
 
 실행 파일은 `~/githubs/bin/source-header` → `../dev-tools/source-header/source-header.py`
 심볼릭 링크다. `~/githubs/bin`을 PATH에 두면 어디서든 `source-header`로 부를 수 있다.
@@ -203,7 +213,7 @@ source-header hook pre-commit          # git pre-commit 진입점: fix --staged 
 
 - 키가 있으면 그 키의 기본값을 대체한다. `.git`은 언제나 제외한다.
 - 기본값: include `**`, exclude `**/node_modules/**`, `**/.venv/**`, `**/venv/**`,
-  `**/__pycache__/**`, `**/opensource/**`, `**/.opensource/**`, `**/backlog/**`.
+  `**/__pycache__/**`, `**/opensource/**`, `**/.opensource/**`, `**/backlog/**`, `**/*.bak`, `**/*.bak/**`.
 - 어느 경우든 주석 접두사를 아는 확장자만 대상이다.
 
 ### fix가 하는 일과 하지 않는 일

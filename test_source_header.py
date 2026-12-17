@@ -117,16 +117,16 @@ class TempDirCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def lint(self, fields: dict, strict: bool = False, **ctx) -> list:
-        context = sh.LintContext(path="a.py", root=self.tmp, strict=strict, **ctx)
+    def lint(self, fields: dict, strict: bool = False, **context_kwargs) -> list:
+        context = sh.LintContext(path="a.py", root=self.tmp, strict=strict, **context_kwargs)
         return sh.lint_text(py_file(fields), "a.py", context)
 
 
 def load_work_order():
-    ws = importlib.util.spec_from_file_location("work_order_ref", WORK_ORDER)
-    assert ws is not None and ws.loader is not None
-    mod = importlib.util.module_from_spec(ws)
-    ws.loader.exec_module(mod)
+    module_spec = importlib.util.spec_from_file_location("work_order_ref", WORK_ORDER)
+    assert module_spec is not None and module_spec.loader is not None
+    mod = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(mod)
     return mod
 
 
@@ -193,6 +193,16 @@ class TestExtractRender(unittest.TestCase):
         self.assertIsNone(sh.extract_header("# ---\n# title: a\nprint(1)\n", "x.py"))
         self.assertIsNone(sh.extract_header("x", "x.json"))
 
+    def _assert_sample_matches_agile_hooks(self, sample: str, ref) -> None:
+        self.assertEqual(sh.parse_frontmatter(sample), ref.parse_frontmatter(sample))
+        if not sample.startswith("---"):
+            return
+        block = sample.split("---\n", 2)
+        header_text = "---\n" + block[1] + "---\n"
+        for name, prefix in (("a.py", "#"), ("a.go", "//")):
+            header = sh.extract_header(commented(header_text, prefix), name)
+            self.assertEqual(header.fields, ref.parse_frontmatter(sample))
+
     @unittest.skipUnless(WORK_ORDER.exists(), "agile-hooks work_order.py 없음")
     def test_parser_matches_agile_hooks(self) -> None:
         """TASK-1#1 접두사 제거 후 파싱 결과가 agile-hooks parse_frontmatter와 같다"""
@@ -200,13 +210,7 @@ class TestExtractRender(unittest.TestCase):
         self.assertEqual(sh.KEY_RE.pattern, ref.KEY_RE.pattern)
         for sample in PARSER_SAMPLES:
             with self.subTest(sample=sample):
-                self.assertEqual(sh.parse_frontmatter(sample), ref.parse_frontmatter(sample))
-                if sample.startswith("---"):
-                    block = sample.split("---\n", 2)
-                    header_text = "---\n" + block[1] + "---\n"
-                    for name, prefix in (("a.py", "#"), ("a.go", "//")):
-                        header = sh.extract_header(commented(header_text, prefix), name)
-                        self.assertEqual(header.fields, ref.parse_frontmatter(sample))
+                self._assert_sample_matches_agile_hooks(sample, ref)
 
     def test_render_field_order_and_unknown(self) -> None:
         """TASK-1#1 render는 FIELD_ORDER를 고정하고 모르는 필드는 뒤에 보존한다"""
@@ -277,9 +281,9 @@ class TestLintFormat(TempDirCase):
 
     def test_no_header(self) -> None:
         """TASK-1#2 헤더가 없으면 H001, 닫히지 않았으면 H002"""
-        ctx = sh.LintContext(path="a.py", root=self.tmp)
-        self.assertEqual(codes(sh.lint_text("print(1)\n", "a.py", ctx)), ["H001"])
-        self.assertEqual(codes(sh.lint_text("# ---\n# title: a\nx = 1\n", "a.py", ctx)), ["H002"])
+        lint_context = sh.LintContext(path="a.py", root=self.tmp)
+        self.assertEqual(codes(sh.lint_text("print(1)\n", "a.py", lint_context)), ["H001"])
+        self.assertEqual(codes(sh.lint_text("# ---\n# title: a\nx = 1\n", "a.py", lint_context)), ["H002"])
 
     def test_status_enum(self) -> None:
         """TASK-1#2 status는 draft·review·published·deprecated·archived 중 하나(S001)"""
@@ -319,21 +323,21 @@ class TestLintFormat(TempDirCase):
 
     def test_finding_format(self) -> None:
         """TASK-1#2 출력은 path:line: level: message (code)"""
-        f = sh.Finding("a.py", 6, "error", "S001", "bad status")
-        self.assertEqual(f.format(), "a.py:6: error: bad status (S001)")
+        finding = sh.Finding("a.py", 6, "error", "S001", "bad status")
+        self.assertEqual(finding.format(), "a.py:6: error: bad status (S001)")
 
     def test_cli_exit_codes(self) -> None:
         """TASK-1#2 CLI: 오류가 있으면 exit 1, 경고만 있으면 exit 0, --strict면 모르는 필드도 exit 1"""
         self.write("ok.py", py_file(CANONICAL_FIELDS))
         self.write("warn.py", py_file(fields_with(owner="x")))
-        res = run_cli(["lint", "ok.py", "warn.py"], self.tmp)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertRegex(res.stdout, r"^warn\.py:\d+: warning: .* \(F002\)$")
+        result = run_cli(["lint", "ok.py", "warn.py"], self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"^warn\.py:\d+: warning: .* \(F002\)$")
         self.assertEqual(run_cli(["lint", "--strict", "warn.py"], self.tmp).returncode, 1)
         self.write("bad.py", py_file(fields_with(status="nope")))
-        res = run_cli(["lint", "bad.py"], self.tmp)
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("bad.py:6: error:", res.stdout)
+        result = run_cli(["lint", "bad.py"], self.tmp)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bad.py:6: error:", result.stdout)
 
 
 PUBLISHED = fields_with(
@@ -425,9 +429,9 @@ class TestLintLicense(TempDirCase):
 
     def test_spdx_identifier_line(self) -> None:
         """TASK-1#4 SPDX-License-Identifier 줄(헤더 필드 또는 머리 주석)은 license와 같아야 한다"""
-        ctx = sh.LintContext(path="a.py", root=self.tmp)
+        lint_context = sh.LintContext(path="a.py", root=self.tmp)
         same = py_file(fields_with(), "# SPDX-License-Identifier: AGPL-3.0-only\nx = 1\n")
-        self.assertEqual(sh.lint_text(same, "a.py", ctx), [])
+        self.assertEqual(sh.lint_text(same, "a.py", lint_context), [])
         other = py_file(fields_with(), "# SPDX-License-Identifier: MIT\nx = 1\n")
         found = sh.lint_text(other, "a.py", sh.LintContext(path="a.py", root=self.tmp))
         self.assertEqual([(f.code, f.level, f.line) for f in found], [("L1", "error", 11 + FOUR.count("\n"))])
@@ -453,9 +457,9 @@ class TestLintLicense(TempDirCase):
                 self.assertEqual(self.lint(fields_with(license=ok), default_license="AGPL-3.0-only"), [])
         self.write("LICENSE", LICENSE_TEXTS["MIT"])
         self.write("a.py", py_file(CANONICAL_FIELDS))
-        res = run_cli(["lint", "a.py"], self.tmp)
-        self.assertEqual(res.returncode, 0)
-        self.assertIn("(L2)", res.stdout)
+        result = run_cli(["lint", "a.py"], self.tmp)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("(L2)", result.stdout)
 
     def test_upstream_needs_third_party_notice(self) -> None:
         """TASK-1#4 TASK-1#B6 upstream이 있는 파일은 THIRD_PARTY_NOTICES.md에 그 출처가 있어야 한다"""
@@ -488,11 +492,11 @@ class GitCase(TempDirCase):
         self.git("config", "commit.gpgsign", "false")
 
     def git(self, *args: str, env: dict | None = None) -> str:
-        res = subprocess.run(
+        result = subprocess.run(
             ["git", *args], cwd=self.tmp, capture_output=True, text=True, check=True,
             env={**os.environ, **(env or {})},
         )
-        return res.stdout
+        return result.stdout
 
     def commit(self, message: str, date: str | None = None, author: str | None = None) -> None:
         env = {}
@@ -521,11 +525,11 @@ class TestLintTargets(GitCase):
         for skipped in ("node_modules/x.py", ".venv/x.py", "backlog/tasks/x.md",
                         "opensource/x.py", "sub/node_modules/y.js", "data.json"):
             self.write(skipped, "no header\n")
-        res = self.cli("lint", ".")
-        self.assertEqual(res.returncode, 1)
-        reported = sorted({line.split(":")[0] for line in res.stdout.splitlines()})
+        result = self.cli("lint", ".")
+        self.assertEqual(result.returncode, 1)
+        reported = sorted({line.split(":")[0] for line in result.stdout.splitlines()})
         self.assertEqual(reported, ["src/b.ts", "src/deep/a.py"])
-        self.assertEqual(self.cli("lint").stdout, res.stdout)  # 인자가 없으면 "."
+        self.assertEqual(self.cli("lint").stdout, result.stdout)  # 인자가 없으면 "."
 
     def test_config_include_exclude(self) -> None:
         """TASK-1#5 .source-header.json의 include/exclude 글롭을 따른다"""
@@ -533,8 +537,8 @@ class TestLintTargets(GitCase):
         self.write("src/a.py", BAD)
         self.write("src/gen/b.py", BAD)
         self.write("tools/c.py", BAD)
-        res = self.cli("lint", ".")
-        self.assertEqual([line.split(":")[0] for line in res.stdout.splitlines()], ["src/a.py"])
+        result = self.cli("lint", ".")
+        self.assertEqual([line.split(":")[0] for line in result.stdout.splitlines()], ["src/a.py"])
 
     def test_staged_reads_index_not_worktree(self) -> None:
         """TASK-1#5 --staged는 git show :path로 커밋될 내용을 검사한다"""
@@ -544,13 +548,13 @@ class TestLintTargets(GitCase):
         self.git("add", "a.py")
         self.write("a.py", good)  # 작업 트리만 고친다
         self.write("untracked.py", BAD)  # stage 안 된 파일은 대상이 아니다
-        res = self.cli("lint", "--staged")
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual({line.split(":")[0] for line in res.stdout.splitlines()}, {"a.py"})
+        result = self.cli("lint", "--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({line.split(":")[0] for line in result.stdout.splitlines()}, {"a.py"})
         self.git("add", "a.py")
         self.write("a.py", BAD)  # 이번엔 index가 맞고 작업 트리가 틀렸다
-        res = self.cli("lint", "--staged")
-        self.assertEqual((res.returncode, res.stdout), (0, ""))
+        result = self.cli("lint", "--staged")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
 
     def test_since_ref(self) -> None:
         """TASK-1#5 --since <ref>는 그 이후 바뀐 파일만 검사한다"""
@@ -562,9 +566,9 @@ class TestLintTargets(GitCase):
         self.git("add", "new.py")
         self.commit("next")
         self.write("old_untouched.py", BAD)  # 추적되지 않은 파일은 diff에 없다
-        res = self.cli("lint", "--since", "base")
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual({line.split(":")[0] for line in res.stdout.splitlines()}, {"new.py"})
+        result = self.cli("lint", "--since", "base")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual({line.split(":")[0] for line in result.stdout.splitlines()}, {"new.py"})
         bad_ref = self.cli("lint", "--since", "no-such-ref")
         self.assertEqual(bad_ref.returncode, 2)
         self.assertIn("no-such-ref", bad_ref.stderr)
@@ -573,8 +577,8 @@ class TestLintTargets(GitCase):
         """TASK-1#5 하위 디렉터리에서 실행해도 --staged 경로는 cwd 기준으로 보인다"""
         self.write("pkg/a.py", BAD)
         self.git("add", ".")
-        res = run_cli(["lint", "--staged"], self.tmp / "pkg")
-        self.assertTrue(res.stdout.startswith("a.py:"), res.stdout)
+        result = run_cli(["lint", "--staged"], self.tmp / "pkg")
+        self.assertTrue(result.stdout.startswith("a.py:"), result.stdout)
 
 
 TODAY = sh.today()
@@ -606,8 +610,8 @@ class TestInit(GitCase):
     def test_init_inserts_derived_header(self) -> None:
         """TASK-1#6 TASK-1#B7 init은 git 유도 헤더 + status: draft + 빈 description을 shebang 뒤에 넣는다"""
         self.make_history()
-        res = self.cli("init", "tool.py")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = self.cli("init", "tool.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = (self.tmp / "tool.py").read_text()
         self.assertTrue(text.startswith("#!/usr/bin/env python3\n# ---\n"))
         self.assertTrue(text.endswith("# ---\nprint(2)\n"))
@@ -631,8 +635,8 @@ class TestInit(GitCase):
         self.write("docs/guide.md", "# Guide\n")
         self.cli("init", ".")
         first = {p: (self.tmp / p).read_text() for p in ("tool.py", "docs/guide.md")}
-        res = self.cli("init", ".")
-        self.assertEqual(res.returncode, 0)
+        result = self.cli("init", ".")
+        self.assertEqual(result.returncode, 0)
         second = {p: (self.tmp / p).read_text() for p in ("tool.py", "docs/guide.md")}
         self.assertEqual(first, second)
         self.assertTrue(first["docs/guide.md"].startswith("---\ntitle: guide\n"))
@@ -673,12 +677,12 @@ class TestFixStaged(GitCase):
         """TASK-1#7 TASK-1#B8 본문이 HEAD와 달라진 staged 파일의 updated_date는 오늘이고 다시 stage된다"""
         self.write("a.py", py_file(OLD, "x = 2\n"))
         self.git("add", "a.py")
-        res = self.cli("fix", "--staged")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = self.cli("fix", "--staged")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.updated(), TODAY)
         self.assertEqual(self.updated("index"), TODAY)
         self.assertEqual(self.git("diff", "--name-only"), "")  # 작업 트리 = 인덱스
-        self.assertIn("a.py", res.stdout)
+        self.assertIn("a.py", result.stdout)
         # 고친 결과는 lint --staged를 통과한다
         self.assertEqual(self.cli("lint", "--staged").returncode, 0)
 
@@ -686,8 +690,8 @@ class TestFixStaged(GitCase):
         """TASK-1#7 TASK-1#B8 헤더만 바뀌고 본문이 HEAD와 같으면 updated_date를 건드리지 않는다"""
         self.write("a.py", py_file(dict(OLD, description="새 설명"), "x = 1\n"))
         self.git("add", "a.py")
-        res = self.cli("fix", "--staged")
-        self.assertEqual((res.returncode, res.stdout), (0, ""))
+        result = self.cli("fix", "--staged")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(self.updated("index"), "2026-10-02")
 
     def test_new_file_gets_today(self) -> None:
@@ -705,10 +709,10 @@ class TestFixStaged(GitCase):
         self.write("a.py", py_file(OLD, "x = 3\n"))  # stage 안 한 변경
         before_index = self.git("show", ":a.py")
         before_tree = (self.tmp / "a.py").read_text()
-        res = self.cli("fix", "--staged")
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("a.py", res.stdout + res.stderr)
-        self.assertIn("B9", res.stdout + res.stderr)
+        result = self.cli("fix", "--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.py", result.stdout + result.stderr)
+        self.assertIn("B9", result.stdout + result.stderr)
         self.assertEqual(self.git("show", ":a.py"), before_index)
         self.assertEqual((self.tmp / "a.py").read_text(), before_tree)
 
@@ -730,9 +734,9 @@ class TestFixStaged(GitCase):
         """TASK-1#7 TASK-1#B8 fix를 건너뛴 커밋도 lint --staged가 옛 updated_date를 오류(B8)로 잡는다"""
         self.write("a.py", py_file(OLD, "x = 2\n"))
         self.git("add", "a.py")
-        res = self.cli("lint", "--staged")
-        self.assertEqual(res.returncode, 1)
-        self.assertRegex(res.stdout, r"^a\.py:\d+: error: .* \(B8\)$")
+        result = self.cli("lint", "--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stdout, r"^a\.py:\d+: error: .* \(B8\)$")
         self.assertEqual(self.cli("lint", "a.py").returncode, 0)  # 작업 트리 검사에는 HEAD 비교가 없다
         self.cli("fix", "--staged")
         self.assertEqual(self.cli("lint", "--staged").returncode, 0)
@@ -750,9 +754,9 @@ class TestStatusAndNew(GitCase):
 
     def test_status_table(self) -> None:
         """TASK-1#8 status는 헤더를 모아 STATUS·FILE·TASK·UPDATED 표를 출력한다"""
-        res = self.cli("status")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        rows = [line.split() for line in res.stdout.splitlines()]
+        result = self.cli("status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [line.split() for line in result.stdout.splitlines()]
         self.assertEqual(rows, [
             ["STATUS", "FILE", "TASK", "UPDATED"],
             ["published", "b.ts", "TASK-2", "2026-10-31"],
@@ -760,23 +764,23 @@ class TestStatusAndNew(GitCase):
             ["draft", "src/a.py", "TASK-1", "2026-10-30"],
         ])
         # 열이 맞춰져 있다: 모든 줄에서 FILE 열이 같은 위치에서 시작한다
-        starts = {line.index(row[1]) for line, row in zip(res.stdout.splitlines(), rows)}
+        starts = {line.index(row[1]) for line, row in zip(result.stdout.splitlines(), rows)}
         self.assertEqual(len(starts), 1)
 
     def test_status_filters(self) -> None:
         """TASK-1#8 --status/--task로 거른다"""
-        res = self.cli("status", "--status", "published")
-        self.assertEqual([line.split()[1] for line in res.stdout.splitlines()[1:]], ["b.ts"])
-        res = self.cli("status", "--task", "TASK-1")
-        self.assertEqual([line.split()[1] for line in res.stdout.splitlines()[1:]], ["src/a.py"])
-        res = self.cli("status", "--task", "task-1")  # Backlog.md ID는 대소문자를 가리지 않는다
-        self.assertEqual([line.split()[1] for line in res.stdout.splitlines()[1:]], ["src/a.py"])
+        result = self.cli("status", "--status", "published")
+        self.assertEqual([line.split()[1] for line in result.stdout.splitlines()[1:]], ["b.ts"])
+        result = self.cli("status", "--task", "TASK-1")
+        self.assertEqual([line.split()[1] for line in result.stdout.splitlines()[1:]], ["src/a.py"])
+        result = self.cli("status", "--task", "task-1")  # Backlog.md ID는 대소문자를 가리지 않는다
+        self.assertEqual([line.split()[1] for line in result.stdout.splitlines()[1:]], ["src/a.py"])
 
     def test_new_creates_file_with_header(self) -> None:
         """TASK-1#8 new는 헤더가 들어간 새 파일을 만든다"""
-        res = self.cli("new", "pkg/tool.sh", "--title", "tool", "--task", "TASK-9",
-                       "--description", "도구 설명", "--license", "MIT")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = self.cli("new", "pkg/tool.sh", "--title", "tool", "--task", "TASK-9",
+                          "--description", "도구 설명", "--license", "MIT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = (self.tmp / "pkg/tool.sh").read_text()
         self.assertTrue(text.startswith("#!/usr/bin/env bash\n# ---\n"))
         self.assertEqual(sh.extract_header(text, "tool.sh").fields, {
@@ -830,15 +834,15 @@ class TestDocsTemplatesDogfood(unittest.TestCase):
                 lines = text.split("\n")
                 for key, lineno in header.lines.items():
                     self.assertRegex(lines[lineno - 1], r"\S\s+# \S", f"{key} 줄에 설명 주석 없음")
-                ctx = sh.LintContext(path=name, root=HERE)
-                errors = [f for f in sh.lint_text(text, name, ctx) if f.level == "error"]
+                lint_context = sh.LintContext(path=name, root=HERE)
+                errors = [f for f in sh.lint_text(text, name, lint_context) if f.level == "error"]
                 self.assertEqual(errors, [])
 
     def test_self_lint_passes(self) -> None:
         """TASK-1#9 TASK-1#D3 도구 자신의 소스·테스트·문서·템플릿이 자기 lint를 오류 없이 통과한다"""
-        res = run_cli(["lint", "."], HERE)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("error", res.stdout)
+        result = run_cli(["lint", "."], HERE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("error", result.stdout)
         status = run_cli(["status"], HERE).stdout
         for name in ("source-header.py", "test_source_header.py", "README.md", *TEMPLATES):
             self.assertIn(name, status)
@@ -846,9 +850,9 @@ class TestDocsTemplatesDogfood(unittest.TestCase):
     @unittest.skipUnless(find_ruff(), "ruff 없음")
     def test_ruff_passes(self) -> None:
         """TASK-1#9 TASK-1#D2 ruff check 통과"""
-        res = subprocess.run([find_ruff(), "check", "."], cwd=HERE, capture_output=True, text=True,
-                             check=False)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = subprocess.run([find_ruff(), "check", "."], cwd=HERE, capture_output=True, text=True,
+                                check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_readme_documents_rules(self) -> None:
         """TASK-1#9 TASK-1#D5 README에 규칙 표·status 전이·사용법이 있다"""
@@ -859,8 +863,8 @@ class TestDocsTemplatesDogfood(unittest.TestCase):
             self.assertIn(section, readme)
         for status in sh.STATUSES:
             self.assertIn(status, readme)
-        for cmd in ("lint", "init", "fix --staged", "status", "new"):
-            self.assertIn(f"source-header {cmd}", readme)
+        for command in ("lint", "init", "fix --staged", "status", "new"):
+            self.assertIn(f"source-header {command}", readme)
 
     def test_unittest_discovers_suite(self) -> None:
         """TASK-1#D1 python3 -m unittest로도 이 모듈의 테스트를 모두 찾는다(pytest 전용 기능 미사용)"""
@@ -880,15 +884,15 @@ class TestBrokenSamples(GitCase):
         self.write("stale.py", py_file(OLD, "x = 1\n"))
         self.git("add", "stale.py")
         self.commit("base")
-        res = self.cli("lint", "missing.py", "status.py", "license.py")
-        self.assertEqual(res.returncode, 1)
-        got = {(line.split(":")[0], line.rsplit("(", 1)[1].rstrip(")")) for line in res.stdout.splitlines()}
+        result = self.cli("lint", "missing.py", "status.py", "license.py")
+        self.assertEqual(result.returncode, 1)
+        got = {(line.split(":")[0], line.rsplit("(", 1)[1].rstrip(")")) for line in result.stdout.splitlines()}
         self.assertEqual(got, {("missing.py", "F001"), ("status.py", "S001"), ("license.py", "L1")})
         self.write("stale.py", py_file(OLD, "x = 2\n"))
         self.git("add", "stale.py")
-        res = self.cli("lint", "--staged")
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("(B8)", res.stdout)
+        result = self.cli("lint", "--staged")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("(B8)", result.stdout)
         self.assertEqual(self.cli("fix", "--staged").returncode, 0)
         self.assertEqual(self.cli("lint", "--staged").returncode, 0)
 
@@ -910,9 +914,9 @@ class TestHookPreCommit(GitCase):
         self.opt_in()
         self.write("a.py", py_file(OLD, "x = 2\n"))
         self.git("add", "a.py")
-        res = self.cli("hook", "pre-commit")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("updated_date", res.stdout)  # fix가 돌았다
+        result = self.cli("hook", "pre-commit")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("updated_date", result.stdout)  # fix가 돌았다
         text = self.git("show", ":a.py")
         self.assertEqual(sh.extract_header(text, "a.py").fields["updated_date"], TODAY)
 
@@ -921,17 +925,17 @@ class TestHookPreCommit(GitCase):
         self.opt_in()
         self.write("b.py", BAD)
         self.git("add", "b.py")
-        res = self.cli("hook", "pre-commit")
-        self.assertEqual(res.returncode, 1)
-        self.assertRegex(res.stdout, r"b\.py:\d+: error: .*\(S001\)")
+        result = self.cli("hook", "pre-commit")
+        self.assertEqual(result.returncode, 1)
+        self.assertRegex(result.stdout, r"b\.py:\d+: error: .*\(S001\)")
 
     def test_no_config_is_noop(self) -> None:
         """TASK-2#1 TASK-2#B2 .source-header.json이 없는 저장소는 깨진 파일이 있어도 조용히 exit 0"""
         self.write("b.py", BAD)
         self.git("add", "b.py")
         before = self.git("show", ":b.py")
-        res = self.cli("hook", "pre-commit")
-        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
+        result = self.cli("hook", "pre-commit")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertEqual(self.git("show", ":b.py"), before)
 
     def test_fix_failure_skips_lint(self) -> None:
@@ -941,10 +945,10 @@ class TestHookPreCommit(GitCase):
         self.write("a.py", broken)
         self.git("add", "a.py")
         self.write("a.py", broken + "y = 3\n")  # stage 안 한 변경 → fix B9
-        res = self.cli("hook", "pre-commit")
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("(B9)", res.stdout)
-        self.assertNotIn("(S001)", res.stdout)  # lint가 돌았다면 S001이 나왔을 것
+        result = self.cli("hook", "pre-commit")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("(B9)", result.stdout)
+        self.assertNotIn("(S001)", result.stdout)  # lint가 돌았다면 S001이 나왔을 것
 
     def test_fix_exit_code_is_passed_through(self) -> None:
         """TASK-2#1 TASK-2#B1 fix의 exit 코드를 그대로 돌려주고 lint는 부르지 않는다. 성공하면 lint 코드를 돌려준다"""
@@ -981,9 +985,9 @@ class TestSymlinkInvocation(GitCase):
             return subprocess.run(["source-header", *args], cwd=self.tmp, env=env,
                                   capture_output=True, text=True, check=False)
 
-        res = run("--help")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn("hook", res.stdout)
+        result = run("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hook", result.stdout)
         self.assertEqual(run("hook", "pre-commit").returncode, 0)  # 설정 없는 저장소 → opt-out
 
     def test_bin_link_exists(self) -> None:
@@ -1001,9 +1005,9 @@ class TestLicenseFile(unittest.TestCase):
     def test_repo_license_is_agpl_and_no_l2(self) -> None:
         """TASK-2#3 저장소 LICENSE에서 AGPL-3.0을 감지하고 자기 lint에 L2 경고가 없다"""
         self.assertEqual(sh.repo_license(HERE), "AGPL-3.0-only")
-        res = run_cli(["lint", "."], HERE)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertNotIn("(L2)", res.stdout)
+        result = run_cli(["lint", "."], HERE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("(L2)", result.stdout)
 
     def test_readme_documents_license_and_hook(self) -> None:
         """TASK-2#3 README에 라이선스 절(AGPL-3.0-only)과 hook pre-commit 사용법이 있다"""
@@ -1036,8 +1040,8 @@ class TestMailmapAuthors(GitCase):
         self.commit("edit", "2026-02-01", "old-name <12345+old-name@users.noreply.github.com>")
 
     def init_authors(self) -> list[str]:
-        res = self.cli("init", "tool.py")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = self.cli("init", "tool.py")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return sh.extract_header((self.tmp / "tool.py").read_text(), "tool.py").fields["authors"]
 
     def test_without_mailmap_old_names_remain(self) -> None:
@@ -1099,13 +1103,13 @@ class TestBodyNoteMarkers(GitCase):
         h_marked = sh.extract_header(marked, "a.py")
         self.assertEqual(h_marked.fields, h_plain.fields)
         self.assertEqual(h_marked.end, h_plain.end)
-        ctx = sh.LintContext(path="a.py", root=self.tmp)
-        self.assertEqual(codes(sh.lint_text(marked, "a.py", ctx)),
-                         codes(sh.lint_text(plain, "a.py", ctx)))
-        self.assertEqual(sh.lint_text(marked, "a.py", ctx), [])
+        lint_context = sh.LintContext(path="a.py", root=self.tmp)
+        self.assertEqual(codes(sh.lint_text(marked, "a.py", lint_context)),
+                         codes(sh.lint_text(plain, "a.py", lint_context)))
+        self.assertEqual(sh.lint_text(marked, "a.py", lint_context), [])
         # 헤더가 없는 파일에서 본문 `# ---- 1`을 헤더로 오인하지 않는다
-        self.assertEqual(codes(sh.lint_text(MARKED_BODY, "a.py", ctx)),
-                         codes(sh.lint_text(PLAIN_BODY, "a.py", ctx)))
+        self.assertEqual(codes(sh.lint_text(MARKED_BODY, "a.py", lint_context)),
+                         codes(sh.lint_text(PLAIN_BODY, "a.py", lint_context)))
 
     def test_init_keeps_body_untouched(self) -> None:
         """TASK-23#3 init은 표식이 든 본문을 그대로 두고 표식 없는 파일과 같은 헤더를 넣는다"""
@@ -1135,8 +1139,8 @@ class TestBodyNoteMarkers(GitCase):
         changed = MARKED_BODY.replace("return 0  # ---- 2", "return 1  # ---- 2")
         self.write("a.py", py_file(old, changed))
         self.git("add", "a.py")
-        res = self.cli("fix", "--staged")
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = self.cli("fix", "--staged")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = (self.tmp / "a.py").read_text()
         self.assertEqual(sh.extract_header(text, "a.py").fields["updated_date"], TODAY)
         self.assertTrue(text.endswith("# ---\n" + FOUR + changed))
@@ -1177,8 +1181,8 @@ class TestNoteMarkerSpec(unittest.TestCase):
                 self.assertIn(f"{prefix} ======== 노트 ========", text)
                 self.assertRegex(text, rf"(?m)^{re.escape(prefix)} 1 \S")
                 self.assertRegex(text, rf"(?m)^{re.escape(prefix)}   설명: \S")
-                ctx = sh.LintContext(path=name, root=HERE, strict=True)
-                self.assertEqual(sh.lint_text(text, name, ctx), [])
+                lint_context = sh.LintContext(path=name, root=HERE, strict=True)
+                self.assertEqual(sh.lint_text(text, name, lint_context), [])
 
 
 MAILMAP_LINE = re.compile(
@@ -1187,9 +1191,9 @@ MAILMAP_LINE = re.compile(
 
 
 def tracked(path: str) -> bool:
-    res = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=HERE,
-                         capture_output=True, text=True, check=False)
-    return res.returncode == 0
+    result = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=HERE,
+                            capture_output=True, text=True, check=False)
+    return result.returncode == 0
 
 
 class TestSelfConformance(unittest.TestCase):
@@ -1247,8 +1251,42 @@ class TestSelfConformance(unittest.TestCase):
                 self.assertFalse(any(p.match(rel) for p in excluded))
                 header = sh.extract_header((HERE / rel).read_text(encoding="utf-8"), rel)
                 self.assertTrue(str(header.fields.get("description", "")).strip())
-        res = run_cli(["lint", "--strict", "."], HERE)
-        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))  # ---- 3
+        result = run_cli(["lint", "--strict", "."], HERE)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))  # ---- 3
+
+    def _note_detail_lines(self, notes: list[str], note_re: re.Pattern, marker_num: int) -> list[str]:
+        start = next(
+            index
+            for index, line in enumerate(notes)
+            if (match := note_re.match(line)) and int(match.group(1)) == marker_num
+        )
+        detail: list[str] = []
+        for line in notes[start + 1 :]:
+            if note_re.match(line):
+                break
+            detail.append(line)
+        return detail
+
+    def _assert_source_note_markers(
+        self,
+        name: str,
+        rule: str,
+        marker_re: re.Pattern,
+        note_re: re.Pattern,
+    ) -> None:
+        lines = (HERE / name).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines.count(rule), 1, "노트 구분선은 정확히 하나")
+        cut = lines.index(rule)
+        body, notes = lines[:cut], lines[cut + 1 :]
+        marks = [int(match.group(1)) for line in body if (match := marker_re.search(line))]
+        self.assertTrue(marks, "표식이 하나 이상")
+        self.assertEqual(marks, list(range(1, len(marks) + 1)), "위에서 아래로 1부터 연속")
+        titles = [int(match.group(1)) for line in notes if (match := note_re.match(line))]
+        self.assertEqual(titles, marks, "표식과 노트는 일대일")
+        self.assertTrue(all(line.startswith("#") for line in notes), "노트 구역은 모두 주석")
+        for marker_num in marks:
+            detail = self._note_detail_lines(notes, note_re, marker_num)
+            self.assertTrue(any(line.startswith("#   설명: ") for line in detail), f"노트 {marker_num}에 설명 줄 없음")
 
     def test_own_sources_have_consecutive_one_to_one_note_markers(self) -> None:
         """TASK-6#4 source-header.py·test_source_header.py의 줄 끝 표식은 1부터 연속이고 하단 노트와 일대일이며 각 노트에 설명이 있다"""
@@ -1257,26 +1295,7 @@ class TestSelfConformance(unittest.TestCase):
         note_re = re.compile(r"# (\d+) \S")
         for name in ("source-header.py", "test_source_header.py"):
             with self.subTest(name=name):
-                lines = (HERE / name).read_text(encoding="utf-8").splitlines()
-                self.assertEqual(lines.count(rule), 1, "노트 구분선은 정확히 하나")
-                cut = lines.index(rule)
-                body, notes = lines[:cut], lines[cut + 1:]
-                marks = [int(m.group(1)) for ln in body if (m := marker_re.search(ln))]
-                self.assertTrue(marks, "표식이 하나 이상")
-                self.assertEqual(marks, list(range(1, len(marks) + 1)), "위에서 아래로 1부터 연속")
-                titles = [int(m.group(1)) for ln in notes if (m := note_re.match(ln))]
-                self.assertEqual(titles, marks, "표식과 노트는 일대일")
-                self.assertTrue(all(ln.startswith("#") for ln in notes), "노트 구역은 모두 주석")
-                for n in marks:
-                    start = notes.index(next(ln for ln in notes if note_re.match(ln)
-                                             and int(note_re.match(ln).group(1)) == n))
-                    detail = []
-                    for ln in notes[start + 1:]:
-                        if note_re.match(ln):
-                            break
-                        detail.append(ln)
-                    self.assertTrue(any(ln.startswith("#   설명: ") for ln in detail),
-                                    f"노트 {n}에 설명 줄 없음")
+                self._assert_source_note_markers(name, rule, marker_re, note_re)
 
 
 class TestLinterConflictDoc(unittest.TestCase):
@@ -1299,9 +1318,15 @@ class TestLinterConflictDoc(unittest.TestCase):
 
     def test_readme_example_toml_parses_with_era001_ignored(self) -> None:
         """TASK-25#2 README 예시의 toml 코드 블록이 tomllib으로 파싱되고 per-file-ignores에 ERA001을 담는다"""
-        import tomllib
         blocks = re.findall(r"(?ms)^```toml\n(.*?)^```$", self.section())
         self.assertEqual(len(blocks), 1)
+        try:
+            import tomllib
+        except ImportError:
+            self.assertIn("[tool.ruff.lint.per-file-ignores]", blocks[0])
+            self.assertIn('"src/**/*.py" = ["ERA001"]', blocks[0])
+            self.assertIn('"tests/**/*.py" = ["ERA001"]', blocks[0])
+            return
         ignores = tomllib.loads(blocks[0])["tool"]["ruff"]["lint"]["per-file-ignores"]
         self.assertEqual(ignores, {"src/**/*.py": ["ERA001"], "tests/**/*.py": ["ERA001"]})
 
@@ -1317,16 +1342,16 @@ class TestLinterConflictDoc(unittest.TestCase):
 class TestFourSections(TempDirCase):
     """TASK-44 4절([왜] [동작] [확인] [한계]) 규칙 Q001 과 표식 규칙 N001"""
 
-    def q(self, text: str, path: str = "a.py", strict: bool = False) -> list:
-        ctx = sh.LintContext(path=path, root=self.tmp, strict=strict)
-        return [f for f in sh.lint_text(text, path, ctx) if f.code in ("Q001", "N001")]
+    def quality_findings(self, text: str, path: str = "a.py", strict: bool = False) -> list:
+        lint_context = sh.LintContext(path=path, root=self.tmp, strict=strict)
+        return [finding for finding in sh.lint_text(text, path, lint_context) if finding.code in ("Q001", "N001")]
 
     def test_templates_carry_the_four_sections(self) -> None:
         """TASK-44#1 templates/ 의 소스 템플릿은 4절을 갖고 Q001 · N001 이 없다"""
         for name in ("python.py", "shell.sh", "sql.sql", "go.go", "typescript.ts"):
             with self.subTest(template=name):
                 text = (HERE / "templates" / name).read_text(encoding="utf-8")
-                self.assertEqual(self.q(text, name, strict=True), [])
+                self.assertEqual(self.quality_findings(text, name, strict=True), [])
 
     def test_readme_describes_the_four_sections(self) -> None:
         """TASK-44#1 README 에 4절 규격 · 범위 · 사실만 쓰는 원칙이 있다"""
@@ -1337,27 +1362,33 @@ class TestFourSections(TempDirCase):
     def test_missing_sections_warn_and_strict_errors(self) -> None:
         """TASK-44#2 TASK-44#B1 4절이 없으면 Q001 경고, --strict 면 오류"""
         text = py_file(CANONICAL_FIELDS, sections="")
-        self.assertEqual([(f.code, f.level) for f in self.q(text)], [("Q001", "warning")])
-        self.assertEqual([(f.code, f.level) for f in self.q(text, strict=True)], [("Q001", "error")])
-        self.assertEqual(self.q(py_file(CANONICAL_FIELDS)), [])
+        self.assertEqual([(finding.code, finding.level) for finding in self.quality_findings(text)], [("Q001", "warning")])
+        self.assertEqual([(finding.code, finding.level) for finding in self.quality_findings(text, strict=True)], [("Q001", "error")])
+        self.assertEqual(self.quality_findings(py_file(CANONICAL_FIELDS)), [])
 
     def test_config_and_markdown_are_not_q001_targets(self) -> None:
         """TASK-44#2 TASK-44#B2 md · toml · yml · yaml 은 4절이 없어도 Q001 이 없다"""
         for path in ("a.toml", "a.yml", "a.yaml"):
             with self.subTest(path=path):
-                self.assertEqual(self.q(sh.render_header(CANONICAL_FIELDS, "#") + "k = 1\n", path), [])
-        self.assertEqual(self.q(sh.render_header(CANONICAL_FIELDS, "") + "본문\n", "a.md"), [])
+                self.assertEqual(self.quality_findings(sh.render_header(CANONICAL_FIELDS, "#") + "k = 1\n", path), [])
+        self.assertEqual(self.quality_findings(sh.render_header(CANONICAL_FIELDS, "") + "본문\n", "a.md"), [])
 
     def test_order_and_position(self) -> None:
         """TASK-44#3 TASK-44#B3 4절은 닫는 헤더 줄 바로 다음에서 정해진 순서여야 한다"""
         swapped = FOUR.replace("[동작]", "[X]").replace("[확인]", "[동작]").replace("[X]", "[확인]")
         late = "# 다른 주석\n" + FOUR
         missing = FOUR.replace("# [한계] 남은 한계\n", "")
-        for name, sections in (("swapped", swapped), ("late", late), ("missing", missing)):
+        interrupted = "# [왜] 이유\nx = 1\n# [동작] 동작\n# [확인] 확인\n# [한계] 한계\n"
+        for name, sections in (("swapped", swapped), ("late", late), ("missing", missing), ("interrupted", interrupted)):
             with self.subTest(case=name):
-                self.assertEqual(codes(self.q(py_file(CANONICAL_FIELDS, sections=sections))), ["Q001"])
+                doc_text = py_file(CANONICAL_FIELDS, sections=sections)
+                found = self.quality_findings(doc_text)
+                self.assertEqual(codes(found), ["Q001"])
+                self.assertEqual(found[0].line, sh.extract_header(doc_text, "a.py").end + 1)
+        self.assertIn("found: none", self.quality_findings(py_file(CANONICAL_FIELDS, sections=""))[0].message)
+        self.assertIn("found: ['왜']", self.quality_findings(py_file(CANONICAL_FIELDS, sections=interrupted))[0].message)
         slash = sh.render_header(CANONICAL_FIELDS, "//") + FOUR.replace("# ", "// ").replace("#   ", "//   ") + "x\n"
-        self.assertEqual(self.q(slash, "a.go"), [])
+        self.assertEqual(self.quality_findings(slash, "a.go"), [])
 
     def test_markers_must_be_sequential_and_match_notes(self) -> None:
         """TASK-44#2 줄 끝 표식은 1부터 위에서 아래로 연속이고 하단 노트와 1:1 이어야 한다(N001)"""
@@ -1366,24 +1397,36 @@ class TestFourSections(TempDirCase):
         out_of_order = "a = 1  # ---- 2\nb = 2  # ---- 1\n" + notes
         gap = "a = 1  # ---- 1\nb = 2  # ---- 3\n" + notes
         unmatched = "a = 1  # ---- 1\n" + notes
-        self.assertEqual(self.q(py_file(CANONICAL_FIELDS, body=good)), [])
-        self.assertEqual(self.q(py_file(CANONICAL_FIELDS, body="print(1)\n")), [])
-        for name, body in (("order", out_of_order), ("gap", gap), ("unmatched", unmatched)):
+        no_notes = "a = 1  # ---- 1\n"
+        orphan_notes = "a = 1\n# ======== 노트 ========\n# 1 고아\n"
+        prose_divider = "# ======== 노트 ========\na = 1  # ---- 1\n# ======== 노트 ========\n# 1 진짜\n"
+        token_err_unmatched = 'broken = "unclosed\na = 1  # ---- 1\n'
+        self.assertEqual(self.quality_findings(py_file(CANONICAL_FIELDS, body=good)), [])
+        self.assertEqual(self.quality_findings(py_file(CANONICAL_FIELDS, body="print(1)\n")), [])
+        self.assertEqual(self.quality_findings(py_file(CANONICAL_FIELDS, body=prose_divider)), [])
+        for name, body in (
+            ("order", out_of_order),
+            ("gap", gap),
+            ("unmatched", unmatched),
+            ("no_notes", no_notes),
+            ("orphan_notes", orphan_notes),
+            ("token_err", token_err_unmatched),
+        ):
             with self.subTest(case=name):
-                found = self.q(py_file(CANONICAL_FIELDS, body=body))
-                self.assertEqual([(f.code, f.level) for f in found], [("N001", "warning")])
-        strict = self.q(py_file(CANONICAL_FIELDS, body=gap), strict=True)
-        self.assertEqual([(f.code, f.level) for f in strict], [("N001", "error")])
+                found = self.quality_findings(py_file(CANONICAL_FIELDS, body=body))
+                self.assertEqual([(finding.code, finding.level) for finding in found], [("N001", "warning")])
+        strict = self.quality_findings(py_file(CANONICAL_FIELDS, body=gap), strict=True)
+        self.assertEqual([(finding.code, finding.level) for finding in strict], [("N001", "error")])
 
     def test_new_writes_the_four_section_skeleton(self) -> None:
         """TASK-44#3 new 가 만든 파일은 4절 자리를 갖고 Q001 이 없다"""
         subprocess.run(["git", "init", "-q"], cwd=self.tmp, check=True)
-        res = run_cli(["new", "pkg/tool.py", "--title", "tool", "--description", "d"], self.tmp)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        result = run_cli(["new", "pkg/tool.py", "--title", "tool", "--description", "d"], self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = (self.tmp / "pkg/tool.py").read_text(encoding="utf-8")
         for tag in ("[왜]", "[동작]", "[확인]", "[한계]"):
             self.assertIn(tag, text)
-        self.assertEqual(self.q(text, "pkg/tool.py", strict=True), [])
+        self.assertEqual(self.quality_findings(text, "pkg/tool.py", strict=True), [])
 
     def test_card_records_outputs(self) -> None:
         """TASK-44#D1 TASK-44#D2 카드 Notes 에 coverage · 이 저장소 lint --strict · 다른 저장소 lint 결과가 있다"""
@@ -1413,15 +1456,18 @@ class TestCoverageEdges(TempDirCase):
     def test_glob_semantics(self) -> None:
         self.assertTrue(sh.glob_re("**/node_modules/**").match("node_modules/a.js"))
         self.assertTrue(sh.glob_re("**/node_modules/**").match("a/b/node_modules/c/d.js"))
+        self.assertTrue(sh.glob_re("src/*.py").match("src/a.py"))
         self.assertFalse(sh.glob_re("src/*.py").match("src/a/b.py"))
         self.assertTrue(sh.glob_re("src/?.py").match("src/a.py"))
+        self.assertFalse(sh.glob_re("src/?.py").match("src//.py"))
+        self.assertFalse(sh.glob_re("src/?.py").match("src/ab.py"))
         self.assertFalse(sh.glob_re("a[1].py").match("a1.py"))  # [ 는 글자 그대로
 
     def test_cli_misc_errors(self) -> None:
         self.assertEqual(run_cli(["fix"], self.tmp).returncode, 2)
-        res = run_cli(["lint", "nope.py"], self.tmp)
-        self.assertIn("no such file", res.stderr)
-        self.assertEqual(res.returncode, 2)
+        result = run_cli(["lint", "nope.py"], self.tmp)
+        self.assertIn("no such file", result.stderr)
+        self.assertEqual(result.returncode, 2)
 
     def test_crlf_and_encoding_line(self) -> None:
         text = "# -*- coding: utf-8 -*-\n" + py_file(CANONICAL_FIELDS)

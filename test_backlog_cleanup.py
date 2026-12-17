@@ -48,11 +48,11 @@ def git(*args):
 
 
 def card_text(task_id, folder="backlog/tasks"):
-    n = task_id.split("-")[1]
-    paths = glob.glob(os.path.join(REPO, folder, f"task-{n} - *.md"))
+    task_number = task_id.split("-")[1]
+    paths = glob.glob(os.path.join(REPO, folder, f"task-{task_number} - *.md"))
     assert len(paths) == 1, (task_id, paths)
-    with open(paths[0], encoding="utf-8") as f:
-        return f.read()
+    with open(paths[0], encoding="utf-8") as card_file:
+        return card_file.read()
 
 
 def _git(repo, *args):
@@ -97,9 +97,9 @@ class TestBranchesMerged(unittest.TestCase):
     def test_plan_approved_commits_survive(self) -> None:
         """TASK-42#1 TASK-42#B2: the Plan-Approved commits of the round-2 cards and of TASK-42 are reachable unchanged."""
         subjects = set(git("log", "--format=%s", "HEAD").stdout.splitlines())
-        for n in [*range(29, 35), *range(37, 42), 42]:  # TASK-35·36 were never approved
-            with self.subTest(card=n):
-                self.assertIn(f"Plan-Approved: TASK-{n}", subjects)
+        for card_number in [*range(29, 35), *range(37, 42), 42]:  # TASK-35·36 were never approved
+            with self.subTest(card=card_number):
+                self.assertIn(f"Plan-Approved: TASK-{card_number}", subjects)
 
 
 class TestCardsClassified(unittest.TestCase):
@@ -172,16 +172,16 @@ class TestPinnedToTask42Merge(unittest.TestCase):
         import shutil
         import tempfile
 
-        tmp = tempfile.mkdtemp()
+        temp_root = tempfile.mkdtemp()
         try:
-            clone = os.path.join(tmp, "clone")
+            clone = os.path.join(temp_root, "clone")
             subprocess.run(["git", "clone", "-q", "--no-local", REPO, clone], check=True, capture_output=True)
             subprocess.run(["git", "-C", clone, "checkout", "-q", TASK42_MERGE], check=True, capture_output=True)
             task28 = glob.glob(os.path.join(clone, "backlog/tasks/task-28 - *.md"))[0]
-            with open(task28, "a", encoding="utf-8") as f:
-                f.write("\nlater note\n")
-            with open(os.path.join(clone, "source-header.py"), "a", encoding="utf-8") as f:
-                f.write("\n# later code change\n")
+            with open(task28, "a", encoding="utf-8") as task_file:
+                task_file.write("\nlater note\n")
+            with open(os.path.join(clone, "source-header.py"), "a", encoding="utf-8") as source_file:
+                source_file.write("\n# later code change\n")
             env = {**os.environ, "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "commit.gpgsign",
                    "GIT_CONFIG_VALUE_0": "false", "GIT_CONFIG_KEY_1": "core.hooksPath", "GIT_CONFIG_VALUE_1": "/dev/null"}
             subprocess.run(["git", "-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -192,7 +192,7 @@ class TestPinnedToTask42Merge(unittest.TestCase):
             self.assertNotEqual(folded_paths_changed(clone, "HEAD"), [])
             self.assertIn("source-header.py", cleanup_touched(clone, "HEAD"))
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(temp_root, ignore_errors=True)
 
     def test_card_records_outputs_and_live_check(self) -> None:
         """TASK-43#D1 TASK-43#D2: the card notes hold the test/coverage output and the TASK-28 commit that passed the hook."""

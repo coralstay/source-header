@@ -35,7 +35,7 @@ from unittest import mock
 
 try:
     from hypothesis import HealthCheck, given, settings
-    from hypothesis import strategies as st
+    from hypothesis import strategies as hyp_strategies
 
     HAS_HYPOTHESIS = True
 except ImportError:  # pragma: no cover - stdlib-only unittest fallback
@@ -105,41 +105,50 @@ def run_cli(args: list[str], cwd: Path, env: dict | None = None) -> subprocess.C
     )
 
 
+def _is_valid_ref_spdx_ident(token: str) -> bool:
+    """참조 SPDX 파서의 단일 라이선스 식별자 검증(SPDX Annex B '+' 제약 포함)."""
+    if token.endswith("+"):
+        base_id = token[:-1]
+        if base_id.lower().endswith(("-only", "-or-later")) or sh.LICENSE_REF_RE.match(base_id):
+            return False
+        return base_id.lower() in sh.SPDX_IDS
+    return token.lower() in sh.SPDX_IDS or bool(sh.LICENSE_REF_RE.match(token))
+
+
 def _ref_recursive_valid_spdx(expr: str) -> bool:
     """기존 재귀 하강 SPDX 문법의 참조 구현(얕은 중첩에서 반복 구현과 동치 확인용)."""
     if not isinstance(expr, str) or sh.SPDX_TOKEN_RE.sub("", expr).strip():
         return False
     tokens = sh.SPDX_TOKEN_RE.findall(expr)
-    pos = 0
+    cursor = 0
 
     def peek():
-        return tokens[pos] if pos < len(tokens) else None
+        return tokens[cursor] if cursor < len(tokens) else None
 
     def take():
-        nonlocal pos
-        pos += 1
-        return tokens[pos - 1]
+        nonlocal cursor
+        cursor += 1
+        return tokens[cursor - 1]
 
     def atom() -> bool:
-        tok = peek()
-        if tok is None:
+        token = peek()
+        if token is None:
             return False
-        if tok == "(":
+        if token == "(":
             take()
             if not or_expr() or peek() != ")":
                 return False
             take()
             return True
-        if tok.upper() in ("AND", "OR", "WITH") or tok == ")":
+        if token.upper() in ("AND", "OR", "WITH") or token == ")":
             return False
         take()
-        ident = tok.removesuffix("+")
-        if ident.lower() not in sh.SPDX_IDS and not sh.LICENSE_REF_RE.match(ident):
+        if not _is_valid_ref_spdx_ident(token):
             return False
         if (peek() or "").upper() == "WITH":
             take()
-            exc = peek()
-            if exc is None or exc.lower() not in sh.SPDX_EXCEPTIONS:
+            exception_token = peek()
+            if exception_token is None or exception_token.lower() not in sh.SPDX_EXCEPTIONS:
                 return False
             take()
         return True
@@ -162,25 +171,25 @@ def _ref_recursive_valid_spdx(expr: str) -> bool:
                 return False
         return True
 
-    return or_expr() and pos == len(tokens)
+    return or_expr() and cursor == len(tokens)
 
 
 # --- stdlib 결정적 생성기 (Hypothesis 미설치 환경용 폴백) ---
 
 
-def _rand_str(rng: random.Random, alphabet: str, min_len: int = 0, max_len: int = 14) -> str:
-    n = rng.randint(min_len, max_len)
-    return "".join(rng.choice(alphabet) for _ in range(n))
+def _rand_str(rng: random.Random, alphabet: str, min_length: int = 0, max_length: int = 14) -> str:
+    length = rng.randint(min_length, max_length)
+    return "".join(rng.choice(alphabet) for _ in range(length))
 
 
 def _rand_fields(rng: random.Random, alphabet: str = TRICKY_ALPHABET) -> dict:
     keys = rng.sample(FIELD_KEYS, rng.randint(1, 5))
     out: dict = {}
-    for k in keys:
+    for field_key in keys:
         if rng.random() < 0.45:
-            out[k] = [_rand_str(rng, alphabet, 0, 10) for _ in range(rng.randint(0, 4))]
+            out[field_key] = [_rand_str(rng, alphabet, 0, 10) for _ in range(rng.randint(0, 4))]
         else:
-            out[k] = _rand_str(rng, alphabet, 0, 14)
+            out[field_key] = _rand_str(rng, alphabet, 0, 14)
     return out
 
 
@@ -206,10 +215,10 @@ def _rand_valid_doc_inputs(rng: random.Random):
     d_deprecated = d_published + timedelta(days=rng.randint(0, 30))
     d_updated = d_created + timedelta(days=rng.randint(0, 90))
 
-    def fmt(d: date) -> str:
+    def fmt(day: date) -> str:
         if rng.random() < 0.35:
-            return f"{d.isoformat()} {rng.randint(0, 23):02d}:{rng.randint(0, 59):02d}"
-        return d.isoformat()
+            return f"{day.isoformat()} {rng.randint(0, 23):02d}:{rng.randint(0, 59):02d}"
+        return day.isoformat()
 
     status = rng.choice(sh.STATUSES)
     fields: dict = {
@@ -262,7 +271,7 @@ def _rand_body_spec(rng: random.Random):
     )
 
 
-def _rand_val(rng: random.Random):
+def _rand_value(rng: random.Random):
     if rng.random() < 0.45:
         return [_rand_str(rng, TRICKY_ALPHABET, 0, 10) for _ in range(rng.randint(0, 4))]
     return _rand_str(rng, TRICKY_ALPHABET, 0, 14)
@@ -271,20 +280,20 @@ def _rand_val(rng: random.Random):
 # --- Hypothesis / stdlib 이중 호환 데코레이터 ---
 
 
-def dual_property(seed: int, hyp_strategies, fallback_draw):
+def dual_property(seed: int, hyp_strategies_tuple, fallback_draw):
     """Hypothesis가 있으면 메서드에 @given을 직접 부착하고, 없으면 시드 고정 120회 폴백으로 감싼다."""
     if HAS_HYPOTHESIS:
-        def decorator(fn):
-            return HYP_SETTINGS(given(*hyp_strategies)(fn))
+        def decorator(test_func):
+            return HYP_SETTINGS(given(*hyp_strategies_tuple)(test_func))
 
         return decorator
 
-    def decorator(fn):
-        @functools.wraps(fn)
+    def decorator(test_func):
+        @functools.wraps(test_func)
         def wrapper(self):
             rng = random.Random(seed)
             for _ in range(FALLBACK_ITERATIONS):
-                fn(self, *fallback_draw(rng))
+                test_func(self, *fallback_draw(rng))
 
         return wrapper
 
@@ -299,96 +308,101 @@ if HAS_HYPOTHESIS:
         deadline=None,
         suppress_health_check=[HealthCheck.too_slow],
     )
-    st_single_line = st.text(alphabet=st.sampled_from(TRICKY_ALPHABET), max_size=14)
-    st_multiline = st.text(alphabet=st.sampled_from(TRICKY_ALPHABET + "\r\n"), max_size=14)
-    st_val = st.one_of(st_single_line, st.lists(st_single_line, max_size=4))
-    st_multiline_val = st.one_of(st_multiline, st.lists(st_multiline, max_size=3))
-    st_fields = st.dictionaries(st.sampled_from(FIELD_KEYS), st_val, min_size=1, max_size=5)
-    st_multiline_fields = st.dictionaries(st.sampled_from(FIELD_KEYS), st_multiline_val, min_size=1, max_size=4)
-    st_prefix_file = st.sampled_from(PREFIX_FILES)
-    st_body_spec = st.tuples(
-        st.sampled_from(("", "#!/usr/bin/env python3", "#!/usr/bin/env bash")),
-        st.sampled_from(("", "# -*- coding: utf-8 -*-", "# coding=utf-8")),
-        st.lists(
-            st.sampled_from(("", "x = 1", "한글 = '값'", "run()  # ---- 1", "# ======== 노트 ========")),
+    st_single_line = hyp_strategies.text(alphabet=hyp_strategies.sampled_from(TRICKY_ALPHABET), max_size=14)
+    st_multiline = hyp_strategies.text(alphabet=hyp_strategies.sampled_from(TRICKY_ALPHABET + "\r\n"), max_size=14)
+    st_val = hyp_strategies.one_of(st_single_line, hyp_strategies.lists(st_single_line, max_size=4))
+    st_multiline_val = hyp_strategies.one_of(st_multiline, hyp_strategies.lists(st_multiline, max_size=3))
+    st_fields = hyp_strategies.dictionaries(hyp_strategies.sampled_from(FIELD_KEYS), st_val, min_size=1, max_size=5)
+    st_multiline_fields = hyp_strategies.dictionaries(
+        hyp_strategies.sampled_from(FIELD_KEYS), st_multiline_val, min_size=1, max_size=4
+    )
+    st_prefix_file = hyp_strategies.sampled_from(PREFIX_FILES)
+    st_body_spec = hyp_strategies.tuples(
+        hyp_strategies.sampled_from(("", "#!/usr/bin/env python3", "#!/usr/bin/env bash")),
+        hyp_strategies.sampled_from(("", "# -*- coding: utf-8 -*-", "# coding=utf-8")),
+        hyp_strategies.lists(
+            hyp_strategies.sampled_from(("", "x = 1", "한글 = '값'", "run()  # ---- 1", "# ======== 노트 ========")),
             max_size=5,
         ),
-        st.booleans(),
-        st.booleans(),
+        hyp_strategies.booleans(),
+        hyp_strategies.booleans(),
     )
-    st_spdx_atom = st.one_of(
-        st.sampled_from(SPDX_SAMPLE_IDS),
-        st.tuples(st.sampled_from(SPDX_SAMPLE_IDS), st.sampled_from(SPDX_SAMPLE_EXCS)).map(
-            lambda p: f"{p[0]} WITH {p[1]}"
-        ),
+    st_spdx_atom = hyp_strategies.one_of(
+        hyp_strategies.sampled_from(SPDX_SAMPLE_IDS),
+        hyp_strategies.tuples(
+            hyp_strategies.sampled_from(SPDX_SAMPLE_IDS),
+            hyp_strategies.sampled_from(SPDX_SAMPLE_EXCS),
+        ).map(lambda pair: f"{pair[0]} WITH {pair[1]}"),
     )
-    st_valid_spdx = st.recursive(
+    st_valid_spdx = hyp_strategies.recursive(
         st_spdx_atom,
-        lambda children: st.one_of(
-            st.tuples(children, st.sampled_from(("AND", "OR", "and", "or")), children).map(
-                lambda t: f"{t[0]} {t[1]} {t[2]}"
+        lambda children: hyp_strategies.one_of(
+            hyp_strategies.tuples(children, hyp_strategies.sampled_from(("AND", "OR", "and", "or")), children).map(
+                lambda triplet: f"{triplet[0]} {triplet[1]} {triplet[2]}"
             ),
-            children.map(lambda c: f"({c})"),
+            children.map(lambda child: f"({child})"),
         ),
         max_leaves=5,
     )
-    st_spdx_soup = st.lists(st.sampled_from(SPDX_SOUP_TOKENS), max_size=12).map(" ".join)
-    st_raw_text = st.text(alphabet=st.sampled_from(RAW_ALPHABET), max_size=140)
-    st_bak_parts = st.lists(
-        st.text(alphabet=st.sampled_from("abc 한글-_ "), min_size=1, max_size=8).map(
-            lambda s: s.strip() or "d"
+    st_spdx_soup = hyp_strategies.lists(hyp_strategies.sampled_from(SPDX_SOUP_TOKENS), max_size=12).map(" ".join)
+    st_raw_text = hyp_strategies.text(alphabet=hyp_strategies.sampled_from(RAW_ALPHABET), max_size=140)
+    st_bak_parts = hyp_strategies.lists(
+        hyp_strategies.text(alphabet=hyp_strategies.sampled_from("abc 한글-_ "), min_size=1, max_size=8).map(
+            lambda segment: segment.strip() or "d"
         ),
         min_size=1,
         max_size=4,
     )
 
-    @st.composite
-    def st_valid_doc(draw):
-        filename, prefix = draw(st.sampled_from(PREFIX_FILES + EXEMPT_FILES))
-        base = draw(st.dates(min_value=date(2020, 1, 1), max_value=date(2030, 1, 1)))
-        d_rev = base + timedelta(days=draw(st.integers(0, 30)))
-        d_pub = d_rev + timedelta(days=draw(st.integers(0, 30)))
-        d_dep = d_pub + timedelta(days=draw(st.integers(0, 30)))
-        d_upd = base + timedelta(days=draw(st.integers(0, 60)))
+    @hyp_strategies.composite
+    def strategy_valid_doc(draw):
+        filename, prefix = draw(hyp_strategies.sampled_from(PREFIX_FILES + EXEMPT_FILES))
+        base = draw(hyp_strategies.dates(min_value=date(2020, 1, 1), max_value=date(2030, 1, 1)))
+        reviewed_day = base + timedelta(days=draw(hyp_strategies.integers(0, 30)))
+        published_day = reviewed_day + timedelta(days=draw(hyp_strategies.integers(0, 30)))
+        deprecated_day = published_day + timedelta(days=draw(hyp_strategies.integers(0, 30)))
+        updated_day = base + timedelta(days=draw(hyp_strategies.integers(0, 60)))
 
-        def fmt(d: date) -> str:
-            if draw(st.booleans()):
-                hh = draw(st.integers(0, 23))
-                mm = draw(st.integers(0, 59))
-                return f"{d.isoformat()} {hh:02d}:{mm:02d}"
-            return d.isoformat()
+        def format_day(day: date) -> str:
+            if draw(hyp_strategies.booleans()):
+                hour = draw(hyp_strategies.integers(0, 23))
+                minute = draw(hyp_strategies.integers(0, 59))
+                return f"{day.isoformat()} {hour:02d}:{minute:02d}"
+            return day.isoformat()
 
-        status = draw(st.sampled_from(sh.STATUSES))
-        safe_word = st.text(alphabet=st.sampled_from(SAFE_TEXT_ALPHABET), min_size=1, max_size=12).map(
-            lambda s: s.strip() or "val"
-        )
+        status = draw(hyp_strategies.sampled_from(sh.STATUSES))
+        safe_word = hyp_strategies.text(
+            alphabet=hyp_strategies.sampled_from(SAFE_TEXT_ALPHABET), min_size=1, max_size=12
+        ).map(lambda word: word.strip() or "val")
         fields: dict = {
             "title": draw(safe_word),
             "description": draw(safe_word),
-            "authors": draw(st.lists(safe_word, min_size=1, max_size=3)),
+            "authors": draw(hyp_strategies.lists(safe_word, min_size=1, max_size=3)),
             "license": draw(st_valid_spdx),
             "status": status,
-            "created_date": fmt(base),
-            "updated_date": fmt(d_upd),
+            "created_date": format_day(base),
+            "updated_date": format_day(updated_day),
         }
-        if draw(st.booleans()):
-            fields["task"] = f"TASK-{draw(st.integers(1, 999))}"
-        if draw(st.booleans()):
-            fields["labels"] = draw(st.lists(safe_word, max_size=3))
+        if draw(hyp_strategies.booleans()):
+            fields["task"] = f"TASK-{draw(hyp_strategies.integers(1, 999))}"
+        if draw(hyp_strategies.booleans()):
+            fields["labels"] = draw(hyp_strategies.lists(safe_word, max_size=3))
         if status != "draft":
-            fields["reviewers"] = draw(st.lists(safe_word, min_size=1, max_size=2))
+            fields["reviewers"] = draw(hyp_strategies.lists(safe_word, min_size=1, max_size=2))
         if status == "published":
-            fields["reviewed_date"] = fmt(d_rev)
-            fields["published_date"] = fmt(d_pub)
+            fields["reviewed_date"] = format_day(reviewed_day)
+            fields["published_date"] = format_day(published_day)
         if status in ("deprecated", "archived"):
-            fields["deprecated_date"] = fmt(d_dep)
+            fields["deprecated_date"] = format_day(deprecated_day)
             fields["superseded_by"] = "successor.py"
-        shebang = draw(st.sampled_from(("", "#!/usr/bin/env python3", "#!/usr/bin/env bash")))
-        encoding_line = draw(st.sampled_from(("", "# -*- coding: utf-8 -*-", "# coding=utf-8")))
-        section_conts = draw(st.lists(st.sampled_from(("", "이어지는 설명")), min_size=4, max_size=4))
-        extra_memo = draw(st.booleans())
-        marker_count = draw(st.integers(0, 5))
-        use_crlf = draw(st.booleans())
+        shebang = draw(hyp_strategies.sampled_from(("", "#!/usr/bin/env python3", "#!/usr/bin/env bash")))
+        encoding_line = draw(hyp_strategies.sampled_from(("", "# -*- coding: utf-8 -*-", "# coding=utf-8")))
+        section_conts = draw(
+            hyp_strategies.lists(hyp_strategies.sampled_from(("", "이어지는 설명")), min_size=4, max_size=4)
+        )
+        extra_memo = draw(hyp_strategies.booleans())
+        marker_count = draw(hyp_strategies.integers(0, 5))
+        use_crlf = draw(hyp_strategies.booleans())
         return (
             filename, prefix, fields, shebang, encoding_line,
             section_conts, extra_memo, marker_count, use_crlf,
@@ -397,12 +411,57 @@ else:  # pragma: no cover - placeholders when Hypothesis is not installed
     st_fields = st_multiline_fields = st_prefix_file = st_body_spec = None
     st_valid_spdx = st_spdx_soup = st_raw_text = st_bak_parts = st_val = None
 
-    def st_valid_doc():
+    def strategy_valid_doc():
         return None
 
 
 def _strat(*items):
     return items if HAS_HYPOTHESIS else ()
+
+
+def _build_valid_sections(
+    filename: str,
+    prefix: str,
+    section_conts: list[str],
+    extra_memo: bool,
+    eol: str,
+) -> str:
+    if not prefix or Path(filename).suffix.lower() in sh.SECTION_EXEMPT:
+        return ""
+    parts: list[str] = []
+    for index, tag in enumerate(sh.SECTION_TAGS):
+        parts.append(f"{prefix} [{tag}] 사실 근거 {index + 1}{eol}")
+        if index < len(section_conts) and section_conts[index]:
+            parts.append(f"{prefix}   {section_conts[index]}{eol}")
+    if extra_memo:
+        parts.append(f"{prefix} [설계 메모] 추가 설명{eol}")
+    return "".join(parts)
+
+
+def _build_valid_body_with_notes(prefix: str, marker_count: int, eol: str) -> str:
+    if not prefix or marker_count <= 0:
+        return "plain_body_line()" + eol
+    body_lines = [f"stmt_{num}()  {prefix} ---- {num}" for num in range(1, marker_count + 1)]
+    notes_lines = [f"{prefix} {sh.NOTES_DIVIDER}"]
+    for num in range(1, marker_count + 1):
+        notes_lines.append(f"{prefix} {num} 항목{num}")
+        notes_lines.append(f"{prefix}   설명: 근거 {num}")
+    return eol.join(body_lines) + eol + eol + eol.join(notes_lines) + eol
+
+
+def _build_valid_document_text(spec_tuple: tuple) -> tuple[str, dict, str]:
+    (
+        filename, prefix, fields, shebang, encoding_line,
+        section_conts, extra_memo, marker_count, use_crlf,
+    ) = spec_tuple
+    eol = "\r\n" if use_crlf else "\n"
+    head = (shebang + eol if shebang and prefix else "") + (encoding_line + eol if encoding_line and prefix == "#" else "")
+    header_block = sh.render_header(fields, prefix)
+    if use_crlf:
+        header_block = header_block.replace("\n", "\r\n")
+    sections = _build_valid_sections(filename, prefix, section_conts, extra_memo, eol)
+    body = _build_valid_body_with_notes(prefix, marker_count, eol)
+    return filename, fields, head + header_block + sections + body
 
 
 class TestProperties(unittest.TestCase):
@@ -444,50 +503,11 @@ class TestProperties(unittest.TestCase):
 
     @dual_property(
         20261213,
-        _strat(st_valid_doc() if HAS_HYPOTHESIS else None),
+        _strat(strategy_valid_doc() if HAS_HYPOTHESIS else None),
         lambda rng: (_rand_valid_doc_inputs(rng),),
     )
     def test_prop_valid_document_roundtrip_strict_lint(self, spec_tuple: tuple) -> None:
-        (
-            filename, prefix, fields, shebang, encoding_line,
-            section_conts, extra_memo, marker_count, use_crlf,
-        ) = spec_tuple
-        eol = "\r\n" if use_crlf else "\n"
-        head = ""
-        if shebang and prefix:
-            head += shebang + eol
-        if encoding_line and prefix == "#":
-            head += encoding_line + eol
-        hdr_block = sh.render_header(fields, prefix)
-        if use_crlf:
-            hdr_block = hdr_block.replace("\n", "\r\n")
-
-        sections = ""
-        if prefix and Path(filename).suffix.lower() not in sh.SECTION_EXEMPT:
-            for idx, tag in enumerate(sh.SECTION_TAGS):
-                sections += f"{prefix} [{tag}] 사실 근거 {idx + 1}{eol}"
-                if idx < len(section_conts) and section_conts[idx]:
-                    sections += f"{prefix}   {section_conts[idx]}{eol}"
-            if extra_memo:
-                sections += f"{prefix} [설계 메모] 추가 설명{eol}"
-
-        body_lines = []
-        notes_lines = []
-        if prefix and marker_count > 0:
-            for n in range(1, marker_count + 1):
-                body_lines.append(f"stmt_{n}()  {prefix} ---- {n}")
-            notes_lines.append(f"{prefix} {sh.NOTES_DIVIDER}")
-            for n in range(1, marker_count + 1):
-                notes_lines.append(f"{prefix} {n} 항목{n}")
-                notes_lines.append(f"{prefix}   설명: 근거 {n}")
-        else:
-            body_lines.append("plain_body_line()")
-
-        body = eol.join(body_lines) + eol
-        if notes_lines:
-            body += eol + eol.join(notes_lines) + eol
-        doc = head + hdr_block + sections + body
-
+        filename, fields, doc = _build_valid_document_text(spec_tuple)
         header = sh.extract_header(doc, filename)
         self.assertIsNotNone(header)
         self.assertEqual(header.fields, fields)
@@ -536,19 +556,19 @@ class TestProperties(unittest.TestCase):
         20261215,
         _strat(
             st_prefix_file,
-            st.sampled_from(SET_FIELD_SHAPES) if HAS_HYPOTHESIS else None,
+            hyp_strategies.sampled_from(SET_FIELD_SHAPES) if HAS_HYPOTHESIS else None,
             st_val,
-            st.booleans() if HAS_HYPOTHESIS else None,
+            hyp_strategies.booleans() if HAS_HYPOTHESIS else None,
         ),
         lambda rng: (
             rng.choice(PREFIX_FILES),
             rng.choice(SET_FIELD_SHAPES),
-            _rand_val(rng),
+            _rand_value(rng),
             rng.choice((False, True)),
         ),
     )
     def test_prop_set_field_idempotent_and_preserves_comments(
-        self, pair: tuple[str, str], shape: str, new_val, use_crlf: bool
+        self, pair: tuple[str, str], shape: str, new_value, use_crlf: bool
     ) -> None:
         filename, prefix = pair
         eol = "\r\n" if use_crlf else "\n"
@@ -596,13 +616,13 @@ class TestProperties(unittest.TestCase):
         body = f"body_line()  {lead}---- 1{eol}"
         doc = eol.join(header_lines) + eol + body
 
-        out1 = sh.set_field(doc, filename, "title", new_val)
-        out2 = sh.set_field(out1, filename, "title", new_val)
+        out1 = sh.set_field(doc, filename, "title", new_value)
+        out2 = sh.set_field(out1, filename, "title", new_value)
         self.assertEqual(out2, out1)
 
         header = sh.extract_header(out1, filename)
         self.assertIsNotNone(header)
-        self.assertEqual(header.fields, {"title": new_val, "other": "keep"})
+        self.assertEqual(header.fields, {"title": new_value, "other": "keep"})
         if shape != "missing":
             self.assertIn("# inline note", out1)
         if shape == "commented":
@@ -613,7 +633,7 @@ class TestProperties(unittest.TestCase):
 
     @dual_property(
         20261216,
-        _strat(st_raw_text, st.sampled_from(ALL_NAMES) if HAS_HYPOTHESIS else None),
+        _strat(st_raw_text, hyp_strategies.sampled_from(ALL_NAMES) if HAS_HYPOTHESIS else None),
         lambda rng: (_rand_str(rng, RAW_ALPHABET, 0, 140), rng.choice(ALL_NAMES)),
     )
     def test_prop_arbitrary_text_no_crash_and_deterministic(self, text: str, filename: str) -> None:
@@ -622,13 +642,13 @@ class TestProperties(unittest.TestCase):
         _ = sh.body_of(text, filename)
         for line in text.split("\n")[:20]:
             _ = sh.strip_yaml_comment(line)
-        ctx_a = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=False, default_license="MIT")
-        ctx_b = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=False, default_license="MIT")
-        f_a = sh.lint_text(text, filename, ctx_a)
-        f_b = sh.lint_text(text, filename, ctx_b)
+        context_first = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=False, default_license="MIT")
+        context_second = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=False, default_license="MIT")
+        f_a = sh.lint_text(text, filename, context_first)
+        f_b = sh.lint_text(text, filename, context_second)
         self.assertEqual(f_a, f_b)
-        ctx_s = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=True, default_license="MIT")
-        f_s = sh.lint_text(text, filename, ctx_s)
+        context_strict = sh.LintContext(path=filename, root=Path("/nonexistent-pbt-root"), strict=True, default_license="MIT")
+        f_s = sh.lint_text(text, filename, context_strict)
         self.assertIsInstance(f_s, list)
         for finding in f_s:
             self.assertIsInstance(finding.format(), str)
@@ -652,14 +672,14 @@ class TestProperties(unittest.TestCase):
 
     @dual_property(
         20261219,
-        _strat(st_bak_parts, st.sampled_from(BAK_EXTS) if HAS_HYPOTHESIS else None),
+        _strat(st_bak_parts, hyp_strategies.sampled_from(BAK_EXTS) if HAS_HYPOTHESIS else None),
         lambda rng: (
             [_rand_str(rng, "abc 한글-_ ", 1, 8).strip() or "d" for _ in range(rng.randint(1, 4))],
             rng.choice(BAK_EXTS),
         ),
     )
     def test_prop_bak_files_never_selected(self, parts: list[str], ext: str) -> None:
-        ws = sh.Workspace(
+        workspace = sh.Workspace(
             cwd=HERE,
             root=HERE,
             include=[sh.glob_re("**")],
@@ -667,7 +687,7 @@ class TestProperties(unittest.TestCase):
         )
         rel = "/".join(parts) + ext
         self.assertIsNone(sh.prefix_for(rel))
-        self.assertFalse(ws.selected(rel))
+        self.assertFalse(workspace.selected(rel))
 
 
 class TestRegressions(unittest.TestCase):
@@ -721,9 +741,9 @@ class TestRegressions(unittest.TestCase):
         self.assertIsNotNone(header)
         self.assertEqual(header.fields, {"title": "a import os", "description": "x y"})
         self.init_git()
-        res = run_cli(["new", "safe.py", "--title", "a\nb", "--description", "d1\nd2", "--license", "MIT"],
-                      self.tmp, env=self.env)
-        self.assertEqual(res.returncode, 0, res.stderr)
+        result = run_cli(["new", "safe.py", "--title", "a\nb", "--description", "d1\nd2", "--license", "MIT"],
+                         self.tmp, env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
         lint = run_cli(["lint", "--strict", "safe.py"], self.tmp, env=self.env)
         self.assertEqual((lint.returncode, lint.stdout), (0, ""))
 
@@ -747,10 +767,10 @@ class TestRegressions(unittest.TestCase):
             "x = 1  # ---- 1\r\n\r\n# ======== 노트 ========\r\n# 1 ok\r\n"
         )
         bad = good.replace("# ---- 1", "# ---- 2")
-        ctx_g = sh.LintContext(path="a.py", root=self.tmp, strict=True)
-        ctx_b = sh.LintContext(path="a.py", root=self.tmp, strict=True)
-        self.assertEqual(sh.lint_text(good, "a.py", ctx_g), [])
-        self.assertEqual([f.code for f in sh.lint_text(bad, "a.py", ctx_b)], ["N001"])
+        good_context = sh.LintContext(path="a.py", root=self.tmp, strict=True)
+        bad_context = sh.LintContext(path="a.py", root=self.tmp, strict=True)
+        self.assertEqual(sh.lint_text(good, "a.py", good_context), [])
+        self.assertEqual([f.code for f in sh.lint_text(bad, "a.py", bad_context)], ["N001"])
 
     def test_regression_valid_spdx_deep_nesting_no_recursion_error(self) -> None:
         self.assertTrue(sh.valid_spdx("(" * 500 + "MIT" + ")" * 500))
@@ -759,20 +779,20 @@ class TestRegressions(unittest.TestCase):
 
     def test_regression_broken_symlink_walk_and_new(self) -> None:
         (self.tmp / "broken.py").symlink_to(self.tmp / "does_not_exist.py")
-        res = run_cli(["lint", "."], self.tmp, env=self.env)
-        self.assertEqual((res.returncode, res.stdout, res.stderr), (0, "", ""))
-        res_new = run_cli(["new", "broken.py", "--title", "t"], self.tmp, env=self.env)
-        self.assertEqual(res_new.returncode, 1)
+        result = run_cli(["lint", "."], self.tmp, env=self.env)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        new_result = run_cli(["new", "broken.py", "--title", "t"], self.tmp, env=self.env)
+        self.assertEqual(new_result.returncode, 1)
         self.assertFalse((self.tmp / "does_not_exist.py").exists())
 
     def test_regression_non_utf8_staged_file_no_crash(self) -> None:
         self.init_git()
         (self.tmp / "latin.py").write_bytes(b"# ---\n# title: a\n# ---\n# \xff\xfe\n")
         self.git("add", "latin.py")
-        res = run_cli(["lint", "--staged"], self.tmp, env=self.env)
-        self.assertEqual(res.returncode, 1)
-        self.assertNotIn("Traceback", res.stderr)
-        self.assertIn("(F001)", res.stdout)
+        result = run_cli(["lint", "--staged"], self.tmp, env=self.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("(F001)", result.stdout)
 
     def test_regression_init_skips_unclosed_header_idempotently(self) -> None:
         broken = "# ---\n# title: half\nprint(1)\n"
@@ -786,31 +806,31 @@ class TestRegressions(unittest.TestCase):
 
     def test_regression_missing_path_exits_2_without_mutation(self) -> None:
         (self.tmp / "untouched.py").write_text("print(1)\n", encoding="utf-8")
-        for cmd in (["init", "untouched.py", "nope.py"], ["status", "nope.py"], ["lint", "nope.py"]):
-            with self.subTest(cmd=cmd):
-                res = run_cli(cmd, self.tmp, env=self.env)
-                self.assertEqual(res.returncode, 2)
-                self.assertIn("no such file", res.stderr)
+        for command in (["init", "untouched.py", "nope.py"], ["status", "nope.py"], ["lint", "nope.py"]):
+            with self.subTest(command=command):
+                result = run_cli(command, self.tmp, env=self.env)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("no such file", result.stderr)
         self.assertEqual((self.tmp / "untouched.py").read_text(encoding="utf-8"), "print(1)\n")
 
     def test_regression_invalid_config_json_exits_2(self) -> None:
         for payload in ("{broken", "[]", '{"include": "not-a-list"}', '{"exclude": [123]}'):
             with self.subTest(payload=payload):
                 (self.tmp / ".source-header.json").write_text(payload, encoding="utf-8")
-                res = run_cli(["lint", "."], self.tmp, env=self.env)
-                self.assertEqual(res.returncode, 2)
-                self.assertNotIn("Traceback", res.stderr)
-                self.assertIn(".source-header.json", res.stderr)
+                result = run_cli(["lint", "."], self.tmp, env=self.env)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn(".source-header.json", result.stderr)
 
     def test_regression_empty_user_env_fallback(self) -> None:
-        ws = sh.Workspace(self.tmp, self.tmp, [sh.glob_re("**")], [sh.glob_re(".git/**")])
+        workspace = sh.Workspace(self.tmp, self.tmp, [sh.glob_re("**")], [sh.glob_re(".git/**")])
         with mock.patch.object(sh, "git_authors", return_value=[]), \
                 mock.patch.object(sh, "git_user", return_value=None), \
                 mock.patch.dict(os.environ, {"USER": ""}):
-            fields = sh.derive_fields(ws, "demo.py", "MIT")
+            fields = sh.derive_fields(workspace, "demo.py", "MIT")
         self.assertEqual(fields["authors"], ["unknown"])
 
-    def test_cli_all_subcommands_2x_idempotent_unicode_spaces_and_bak(self) -> None:
+    def _setup_idempotent_unicode_repo(self) -> tuple[bytes, str]:
         self.init_git()
         (self.tmp / "LICENSE").write_text(
             "MIT License\nPermission is hereby granted, free of charge\n", encoding="utf-8"
@@ -832,94 +852,94 @@ class TestRegressions(unittest.TestCase):
         (self.tmp / "script with space.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
         self.git("add", "LICENSE", ".source-header.json", "한글 파일.py", "script with space.sh")
         self.git("commit", "-q", "-m", "initial")
+        return bak_bytes, py_orig
 
-        # 1) init x2
-        i1 = run_cli(["init", "."], self.tmp, env=self.env)
-        snap1 = {p.name: p.read_bytes() for p in self.tmp.iterdir() if p.is_file()}
-        i2 = run_cli(["init", "."], self.tmp, env=self.env)
-        snap2 = {p.name: p.read_bytes() for p in self.tmp.iterdir() if p.is_file()}
-        self.assertEqual((i1.returncode, i2.returncode), (0, 0))
+    def _assert_init_and_new_idempotent(self, bak_bytes: bytes, py_orig: str, new_rel: str) -> None:
+        first_init = run_cli(["init", "."], self.tmp, env=self.env)
+        snap1 = {item.name: item.read_bytes() for item in self.tmp.iterdir() if item.is_file()}
+        second_init = run_cli(["init", "."], self.tmp, env=self.env)
+        snap2 = {item.name: item.read_bytes() for item in self.tmp.iterdir() if item.is_file()}
+        self.assertEqual((first_init.returncode, second_init.returncode), (0, 0))
         self.assertEqual(snap1, snap2)
-        self.assertEqual(i2.stdout, "")
+        self.assertEqual(second_init.stdout, "")
         self.assertEqual(snap2["keep.py.bak"], bak_bytes)
         inited_py = (self.tmp / "한글 파일.py").read_text(encoding="utf-8")
         self.assertTrue(inited_py.startswith("#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n# ---\n"))
         self.assertEqual(sh.body_of(inited_py, "한글 파일.py"), py_orig)
 
-        # 2) new x2
-        new_rel = "dir with space/새 도구.py"
-        n1 = run_cli(["new", new_rel, "--title", "새 도구", "--description", "설명", "--task", "TASK-9"],
-                     self.tmp, env=self.env)
-        nb1 = (self.tmp / new_rel).read_bytes()
-        n2 = run_cli(["new", new_rel, "--title", "새 도구", "--description", "설명", "--task", "TASK-9"],
-                     self.tmp, env=self.env)
-        self.assertEqual((n1.returncode, n2.returncode), (0, 1))
-        self.assertEqual((self.tmp / new_rel).read_bytes(), nb1)
+        first_new = run_cli(["new", new_rel, "--title", "새 도구", "--description", "설명", "--task", "TASK-9"],
+                            self.tmp, env=self.env)
+        new_bytes = (self.tmp / new_rel).read_bytes()
+        second_new = run_cli(["new", new_rel, "--title", "새 도구", "--description", "설명", "--task", "TASK-9"],
+                             self.tmp, env=self.env)
+        self.assertEqual((first_new.returncode, second_new.returncode), (0, 1))
+        self.assertEqual((self.tmp / new_rel).read_bytes(), new_bytes)
 
-        # 3) lint & lint --strict x2 (non-mutating + deterministic)
+    def _assert_lint_and_status_idempotent(self, new_rel: str) -> None:
         before_all = {
-            str(p.relative_to(self.tmp)): p.read_bytes()
-            for p in self.tmp.rglob("*")
-            if p.is_file() and ".git" not in p.parts
+            str(item.relative_to(self.tmp)): item.read_bytes()
+            for item in self.tmp.rglob("*")
+            if item.is_file() and ".git" not in item.parts
         }
-        l1 = run_cli(["lint", "."], self.tmp, env=self.env)
-        l2 = run_cli(["lint", "."], self.tmp, env=self.env)
-        self.assertEqual((l1.returncode, l1.stdout, l1.stderr), (l2.returncode, l2.stdout, l2.stderr))
-        ls1 = run_cli(["lint", "--strict", new_rel], self.tmp, env=self.env)
-        ls2 = run_cli(["lint", "--strict", new_rel], self.tmp, env=self.env)
-        self.assertEqual((ls1.returncode, ls1.stdout), (0, ""))
-        self.assertEqual((ls1.returncode, ls1.stdout), (ls2.returncode, ls2.stdout))
+        lint_one = run_cli(["lint", "."], self.tmp, env=self.env)
+        lint_two = run_cli(["lint", "."], self.tmp, env=self.env)
+        self.assertEqual((lint_one.returncode, lint_one.stdout, lint_one.stderr), (lint_two.returncode, lint_two.stdout, lint_two.stderr))
+        strict_one = run_cli(["lint", "--strict", new_rel], self.tmp, env=self.env)
+        strict_two = run_cli(["lint", "--strict", new_rel], self.tmp, env=self.env)
+        self.assertEqual((strict_one.returncode, strict_one.stdout), (0, ""))
+        self.assertEqual((strict_one.returncode, strict_one.stdout), (strict_two.returncode, strict_two.stdout))
         after_all = {
-            str(p.relative_to(self.tmp)): p.read_bytes()
-            for p in self.tmp.rglob("*")
-            if p.is_file() and ".git" not in p.parts
+            str(item.relative_to(self.tmp)): item.read_bytes()
+            for item in self.tmp.rglob("*")
+            if item.is_file() and ".git" not in item.parts
         }
         self.assertEqual(before_all, after_all)
+        status_one = run_cli(["status"], self.tmp, env=self.env)
+        status_two = run_cli(["status"], self.tmp, env=self.env)
+        self.assertEqual((status_one.returncode, status_one.stdout), (0, status_two.stdout))
+        self.assertIn("한글 파일.py", status_one.stdout)
+        self.assertNotIn("keep.py.bak", status_one.stdout)
 
-        # 4) status x2
-        st1 = run_cli(["status"], self.tmp, env=self.env)
-        st2 = run_cli(["status"], self.tmp, env=self.env)
-        self.assertEqual((st1.returncode, st1.stdout), (0, st2.stdout))
-        self.assertIn("한글 파일.py", st1.stdout)
-        self.assertNotIn("keep.py.bak", st1.stdout)
-
-        # 5) fix --staged x2 & lint --staged x2 & lint --since x2 & hook pre-commit x2
-        aged = sh.set_field(
-            (self.tmp / new_rel).read_text(encoding="utf-8"), new_rel, "created_date", "2026-01-01"
-        )
+    def _assert_fix_and_hook_idempotent(self, new_rel: str) -> None:
+        aged = sh.set_field((self.tmp / new_rel).read_text(encoding="utf-8"), new_rel, "created_date", "2026-01-01")
         aged = sh.set_field(aged, new_rel, "updated_date", "2026-01-02")
         (self.tmp / new_rel).write_text(aged, encoding="utf-8")
         self.git("add", new_rel)
         self.git("commit", "-q", "-m", "add new tool")
-
         (self.tmp / new_rel).write_text(aged + "print(42)\n", encoding="utf-8")
         self.git("add", new_rel)
-        f1 = run_cli(["fix", "--staged"], self.tmp, env=self.env)
-        fb1 = (self.tmp / new_rel).read_bytes()
-        fi1 = self.git("show", f":{new_rel}").stdout
-        f2 = run_cli(["fix", "--staged"], self.tmp, env=self.env)
-        self.assertEqual((f1.returncode, f2.returncode), (0, 0))
-        self.assertEqual((self.tmp / new_rel).read_bytes(), fb1)
-        self.assertEqual(self.git("show", f":{new_rel}").stdout, fi1)
-        self.assertEqual(f2.stdout, "")
+        fix_one = run_cli(["fix", "--staged"], self.tmp, env=self.env)
+        fixed_bytes = (self.tmp / new_rel).read_bytes()
+        fixed_index = self.git("show", f":{new_rel}").stdout
+        fix_two = run_cli(["fix", "--staged"], self.tmp, env=self.env)
+        self.assertEqual((fix_one.returncode, fix_two.returncode), (0, 0))
+        self.assertEqual((self.tmp / new_rel).read_bytes(), fixed_bytes)
+        self.assertEqual(self.git("show", f":{new_rel}").stdout, fixed_index)
+        self.assertEqual(fix_two.stdout, "")
 
-        lst1 = run_cli(["lint", "--staged"], self.tmp, env=self.env)
-        lst2 = run_cli(["lint", "--staged"], self.tmp, env=self.env)
-        self.assertEqual((lst1.returncode, lst1.stdout), (0, ""))
-        self.assertEqual((lst1.returncode, lst1.stdout), (lst2.returncode, lst2.stdout))
-
-        lsn1 = run_cli(["lint", "--since", "HEAD~1"], self.tmp, env=self.env)
-        lsn2 = run_cli(["lint", "--since", "HEAD~1"], self.tmp, env=self.env)
-        self.assertEqual((lsn1.returncode, lsn1.stdout), (lsn2.returncode, lsn2.stdout))
+        staged_one = run_cli(["lint", "--staged"], self.tmp, env=self.env)
+        staged_two = run_cli(["lint", "--staged"], self.tmp, env=self.env)
+        self.assertEqual((staged_one.returncode, staged_one.stdout), (0, ""))
+        self.assertEqual((staged_one.returncode, staged_one.stdout), (staged_two.returncode, staged_two.stdout))
+        since_one = run_cli(["lint", "--since", "HEAD~1"], self.tmp, env=self.env)
+        since_two = run_cli(["lint", "--since", "HEAD~1"], self.tmp, env=self.env)
+        self.assertEqual((since_one.returncode, since_one.stdout), (since_two.returncode, since_two.stdout))
 
         (self.tmp / new_rel).write_text(aged + "print(99)\n", encoding="utf-8")
         self.git("add", new_rel)
-        h1 = run_cli(["hook", "pre-commit"], self.tmp, env=self.env)
-        hb1 = (self.tmp / new_rel).read_bytes()
-        h2 = run_cli(["hook", "pre-commit"], self.tmp, env=self.env)
-        self.assertEqual((h1.returncode, h2.returncode), (0, 0))
-        self.assertEqual((self.tmp / new_rel).read_bytes(), hb1)
-        self.assertEqual(h2.stdout, "")
+        hook_one = run_cli(["hook", "pre-commit"], self.tmp, env=self.env)
+        hook_bytes = (self.tmp / new_rel).read_bytes()
+        hook_two = run_cli(["hook", "pre-commit"], self.tmp, env=self.env)
+        self.assertEqual((hook_one.returncode, hook_two.returncode), (0, 0))
+        self.assertEqual((self.tmp / new_rel).read_bytes(), hook_bytes)
+        self.assertEqual(hook_two.stdout, "")
+
+    def test_cli_all_subcommands_2x_idempotent_unicode_spaces_and_bak(self) -> None:
+        bak_bytes, py_orig = self._setup_idempotent_unicode_repo()
+        new_rel = "dir with space/새 도구.py"
+        self._assert_init_and_new_idempotent(bak_bytes, py_orig, new_rel)
+        self._assert_lint_and_status_idempotent(new_rel)
+        self._assert_fix_and_hook_idempotent(new_rel)
 
     def test_executable_templates_run_idempotently(self) -> None:
         for rel in ("templates/python.py", "templates/shell.sh"):
