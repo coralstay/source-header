@@ -290,7 +290,7 @@ def build_parser(
             "Examples:\n"
             "  source-header lint --strict --json .\n"
             "  source-header status --format ndjson . | req-lint check --from-stdin --strict --json\n\n"
-            "Common Subcommand Flags: --format text|json|ndjson, --json, --from-stdin, --strict\n\n"
+            "Common Subcommand Flags: --format text|json (status: text|json|ndjson), --json, --from-stdin, --strict\n\n"
             "Exit Codes:\n"
             "  0    정상 완료 또는 검증 통과\n"
             "  1    헤더 규칙 위반 또는 실행 실패\n"
