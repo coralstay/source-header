@@ -125,16 +125,21 @@ def _extract_paths_from_json_object(parsed: object) -> list[str] | None:
     if not isinstance(parsed, dict):
         return None
     for list_key in ("items", "results", "findings"):
+        if list_key not in parsed:
+            continue
         entries = parsed.get(list_key)
-        if isinstance(entries, list):
-            extracted = [
-                candidate
-                for entry in entries
-                if isinstance(entry, dict)
-                for candidate in (_extract_path_from_mapping(entry),)
-                if candidate is not None
-            ]
-            return extracted
+        if not isinstance(entries, list):
+            raise ConfigError(
+                f"invalid JSON envelope on --from-stdin / --files-from: '{list_key}' must be a list"
+            )
+        extracted = [
+            candidate
+            for entry in entries
+            if isinstance(entry, dict)
+            for candidate in (_extract_path_from_mapping(entry),)
+            if candidate is not None
+        ]
+        return extracted
     single_path = _extract_path_from_mapping(parsed)
     return [single_path] if single_path is not None else []
 
@@ -179,13 +184,18 @@ def read_pipe_paths(stdin_stream: TextIO, *, max_bytes: int = MAX_PIPE_STDIN_BYT
     chunks: list[str] = []
     total_bytes = 0
     while True:
-        chunk = stdin_stream.read(65536)
+        try:
+            chunk = stdin_stream.read(65536)
+        except UnicodeDecodeError as decode_error:
+            raise ConfigError(
+                f"--from-stdin / --files-from stdin is not valid UTF-8: {decode_error.reason}"
+            ) from decode_error
         if not chunk:
             break
         if contains_nul_byte(chunk) or contains_surrogate(chunk):
-            raise ConfigError("--files-from stdin contains invalid NUL or unicode surrogate")
+            raise ConfigError("--from-stdin / --files-from stdin contains invalid NUL or unicode surrogate")
         total_bytes += len(chunk.encode("utf-8"))
         if total_bytes > max_bytes:
-            raise ConfigError(f"--files-from stdin exceeds {max_bytes} bytes limit")
+            raise ConfigError(f"--from-stdin / --files-from stdin exceeds {max_bytes} bytes limit")
         chunks.append(chunk)
     return _parse_pipe_text_to_paths("".join(chunks))
