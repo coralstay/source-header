@@ -20,6 +20,8 @@ updated_date: '2026-12-19'
   외부 의존성 없이 Python 3.9+ 표준 라이브러리와 git만 쓴다(dev-toolchain decision-26).
 - 헤더 파서(`source_header_core/frontmatter_compat.py`)는 agile-hooks `scripts/work_order.py`의
   `parse_frontmatter` 사본 규약을 따른다. 원본과 같은 결과를 내는지 테스트가 확인한다.
+- 이 저장소의 라이선스는 [LICENSE](LICENSE)(GNU AGPL v3.0 원문)이며, 모든 소스 파일 헤더는
+  `AGPL-3.0-only`를 쓴다.
 
 ## 저장소 구조
 
@@ -31,8 +33,6 @@ source-header/
 ├── test_*.py                  # 규칙·적대적 입력·아키텍처 피트니스·AST 변이·CLI 계약 테스트
 └── docs/docsync/              # docsync 사실 원장 및 증거 매니페스트
 ```
-- 이 저장소의 라이선스는 [LICENSE](LICENSE)(GNU AGPL v3.0 원문)이며, 모든 소스 파일 헤더는
-  `AGPL-3.0-only`를 쓴다.
 
 ## 헤더 형식
 
