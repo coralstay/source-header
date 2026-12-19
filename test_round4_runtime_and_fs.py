@@ -5,12 +5,12 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] Round 4 독립 변이 감사에서 cli_runtime.py(77.42%, 7/7 비동치 생존)와 fs_adapter.py(48.08%, 모드 보존 0o755->0o600 ·
 #   2차 TOCTOU 해시 검증 · 디렉터리 프루닝 · is_dir 생존)가 실 스위트를 통과했다.
 #   결정론적 스트림·파일시스템 심(seam) 단위 테스트로 전 내구성·보안 가드의 변이를 사살한다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), Vladimir Khorikov(유닛 테스팅 단위 테스트 Ch.4/7),
+#   참고 도서·표준: Vladimir Khorikov(유닛 테스팅 단위 테스트 Ch.4/7),
 #   Michael Feathers(레거시코드활용전략), CWE-367(TOCTOU), POSIX.1-2024, no-color.org, Python signal Note on SIGPIPE.
 # [동작] 준비: 가짜 TTY/BrokenPipe 스트림 및 임시 디렉터리/모킹 훅 →
 #   실행: ColorPolicy·SIGPIPE/SIGINT·LocalFileSystem(0o755·L202 2차 TOCTOU·프루닝·is_dir·probe_path·O_EXCL)·Clock/Env 검증 →

@@ -5,13 +5,13 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] Round 4 독립 변이 감사에서 git_adapter.py(58.82%)와 services.py(59.65%)의 rename/copy(R100/C100),
 #   .git 내부 work-tree 판별, --since 심링크 건너뜀, InitService 크기 초과 exit 1, FixService._rollback_worktree
 #   후속 인덱스 재동기화(L490-497), NewFileService 4절 면제(.md/.yaml) 가드가 실 스위트를 통과했다.
 #   인메모리 포트와 모킹 게이트웨이 단위 테스트로 전 가드의 비동치 변이를 사살한다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), Michael Feathers(레거시코드활용전략),
+#   참고 도서·표준: Michael Feathers(레거시코드활용전략),
 #   ISO/IEC/IEEE 29119-4:2021, git-diff(1) --raw -z 규약.
 # [동작] 준비: 모킹 GitGateway · 실제 임시 .git 디렉터리 · 인메모리 FakeFS/FakeVCS →
 #   실행: git_adapter 및 services(Lint/Init/Fix/Status/New/Hook/MetadataDeriver) 전 분기 검증 →

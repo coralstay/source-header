@@ -5,12 +5,12 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] source_header_core/cli.py와 ports.py의 Composition Root 의존성 기본값, argparse 컬러 가드,
 #   상호배타·서러게이트 검증, 도메인 예외->종료코드 변환까지 100% 인메모리 단위 테스트로 덮어
 #   전 source_header_core/* 패키지의 mut-audit.py 모듈별 변이 점수를 >=85%로 통일한다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), clig.dev, POSIX.1-2024, RFC 3629.
+#   참고 도서·표준: clig.dev, POSIX.1-2024, RFC 3629.
 # [동작] 준비: 인메모리 ServiceDependencies · 커스텀 핸들러 맵 · 가짜 TTY 스트림 →
 #   실행: build_default_dependencies · execute_*_command · _parser_color_kwargs · build_parser · run_cli · ports DTO 검증 →
 #   단언: 모든 CLI/포트 분기의 비동치 변이 사살.

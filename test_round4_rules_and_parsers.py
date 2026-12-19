@@ -5,12 +5,12 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] Round 4 독립 변이 감사에서 license_rules(76.56%), comment_rules(81.63%), spdx(L182/L203/SpdxExpression),
 #   frontmatter_compat(L33/L35), schema_rules(L129/L142), freshness_rules(L38)의 비동치 변이가 실 스위트를 통과했다.
 #   순수 인메모리 경계값·분기·구문 단위 테스트로 전 규칙·파서 모듈의 변이 사살률을 >=85%로 끌어올린다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), Vladimir Khorikov(유닛 테스팅 단위 테스트 Ch.4),
+#   참고 도서·표준: Vladimir Khorikov(유닛 테스팅 단위 테스트 Ch.4),
 #   Kent Beck(테스트 주도 개발), ISO/IEC/IEEE 29119-4:2021, ISTQB CTFL v4.0.1 §4.3, REUSE Spec v3.3, SPDX v3.0.1 Annex B.
 # [동작] 준비: 순수 DocumentSnapshot · LintOptions 및 경계 문자열 픽스처 →
 #   실행: license_rules·comment_rules·schema_rules·freshness_rules·lifecycle_rules·engine·spdx·frontmatter_compat 직접 검증 →

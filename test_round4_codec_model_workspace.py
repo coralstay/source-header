@@ -5,12 +5,12 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] Round 4 독립 변이 감사에서 model.py(48.57%), workspace.py(61.26%), codec.py(74.37%)의 핵심 경계·
 #   UAX #11·PEP 263·글롭(*, ?)·디렉터리 프루닝·어휘 경로 정규화 변이가 실 스위트를 통과했다.
 #   3-value BVA, 동치 분할, 인메모리 포트 스파이 단위 테스트로 전 비동치 변이를 사살한다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), ISO/IEC/IEEE 29119-4:2021 Clause 5,
+#   참고 도서·표준: ISO/IEC/IEEE 29119-4:2021 Clause 5,
 #   ISTQB CTFL v4.0.1 §4.2, PEP 263, RFC 3629, Unicode UAX #11/#15, YAML 1.2.2 §5.4/§7.3.1.
 # [동작] 준비: 순수 문자열·바이트·인메모리 FakeFS/SpyFS 픽스처 →
 #   실행: model·codec·workspace 전체 경계 함수 및 값 객체 직접 검증 →

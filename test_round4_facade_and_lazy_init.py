@@ -5,13 +5,13 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] source-header.py(121개 변이)와 PEP 562 지연 재수출 __init__.py 3종(source_header_core · adapters · rules)이
 #   test_ast_mutation.py 실 스위트 변이 게이트에서 누락되어 각각 28.1% · 22.22%로 미달했다.
 #   레거시 파사드 공개 API 특성화 테스트와 미캐시 getattr/AttributeError/dir() 계약을 단위 테스트로 고정해
 #   전 모듈 mut-audit >= 85% 게이트에 편입한다.
-#   참고 도서·표준: Papadakis et al. 2019 (DOI: 10.1016/bs.adcom.2018.03.015), Michael Feathers(레거시코드활용전략),
+#   참고 도서·표준: Michael Feathers(레거시코드활용전략),
 #   Vladimir Khorikov(유닛 테스팅 단위 테스트 Ch.1 & Ch.4), PEP 562 (https://peps.python.org/pep-0562/),
 #   ISO/IEC/IEEE 29119-4:2021.
 # [동작] 준비: load_facade_module · 인메모리 포트 더블 · PEP 562 패키지 모듈 →
