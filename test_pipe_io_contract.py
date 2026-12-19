@@ -26,6 +26,7 @@ import json
 import subprocess
 import sys
 import unittest
+from typing import Any
 
 from source_header_core.model import ConfigError, Finding, Severity, StatusRow
 from source_header_core.pipe_io import (
@@ -229,80 +230,48 @@ class TestSourceHeaderPipeContract(unittest.TestCase):
         )
         self.assertEqual(bad_files_from.returncode, 2)
 
-    def test_cli_empty_and_malformed_from_stdin(self) -> None:
-        empty_lint_json = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "lint", "--from-stdin", "--json"],
+    def _run_cli_with_stdin(
+        self,
+        args: list[str],
+        stdin_data: str | bytes,
+    ) -> subprocess.CompletedProcess[Any]:
+        is_text = isinstance(stdin_data, str)
+        return subprocess.run(
+            [sys.executable, "-B", str(MODULE_PATH), *args],
             cwd=str(HERE),
-            input="",
+            input=stdin_data,
             capture_output=True,
-            text=True,
+            text=is_text,
             check=False,
         )
+
+    def test_cli_empty_from_stdin(self) -> None:
+        empty_lint_json = self._run_cli_with_stdin(["lint", "--from-stdin", "--json"], "")
         self.assertEqual(empty_lint_json.returncode, 0, empty_lint_json.stderr)
         self.assertEqual(json.loads(empty_lint_json.stdout)["summary"]["total"], 0)
 
-        empty_lint_text = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "lint", "--from-stdin"],
-            cwd=str(HERE),
-            input="",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        empty_lint_text = self._run_cli_with_stdin(["lint", "--from-stdin"], "")
         self.assertEqual(empty_lint_text.returncode, 0, empty_lint_text.stderr)
         self.assertEqual(empty_lint_text.stdout, "")
 
-        empty_status_json = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "status", "--from-stdin", "--json"],
-            cwd=str(HERE),
-            input="",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        empty_status_json = self._run_cli_with_stdin(["status", "--from-stdin", "--json"], "")
         self.assertEqual(empty_status_json.returncode, 0, empty_status_json.stderr)
         self.assertEqual(json.loads(empty_status_json.stdout)["summary"]["total"], 0)
 
-        empty_status_ndjson = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "status", "--from-stdin", "--format", "ndjson"],
-            cwd=str(HERE),
-            input="",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        empty_status_ndjson = self._run_cli_with_stdin(["status", "--from-stdin", "--format", "ndjson"], "")
         self.assertEqual(empty_status_ndjson.returncode, 0, empty_status_ndjson.stderr)
         self.assertEqual(empty_status_ndjson.stdout, "")
 
-        empty_status_text = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "status", "--from-stdin"],
-            cwd=str(HERE),
-            input="",
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        empty_status_text = self._run_cli_with_stdin(["status", "--from-stdin"], "")
         self.assertEqual(empty_status_text.returncode, 0, empty_status_text.stderr)
         self.assertEqual(empty_status_text.stdout.strip(), "STATUS  FILE  TASK  UPDATED")
 
-        bad_utf8 = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "lint", "--from-stdin", "--json"],
-            cwd=str(HERE),
-            input=b"\xff\xfe\x80",
-            capture_output=True,
-            check=False,
-        )
+    def test_cli_malformed_from_stdin(self) -> None:
+        bad_utf8 = self._run_cli_with_stdin(["lint", "--from-stdin", "--json"], b"\xff\xfe\x80")
         self.assertEqual(bad_utf8.returncode, 2)
         self.assertNotIn(b"Traceback", bad_utf8.stderr)
 
-        bad_items_type = subprocess.run(
-            [sys.executable, "-B", str(MODULE_PATH), "lint", "--from-stdin", "--json"],
-            cwd=str(HERE),
-            input='{"items":"bad"}',
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        bad_items_type = self._run_cli_with_stdin(["lint", "--from-stdin", "--json"], '{"items":"bad"}')
         self.assertEqual(bad_items_type.returncode, 2)
 
 
