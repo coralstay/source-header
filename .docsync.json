@@ -1,17 +1,34 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "repository": "coralstay/source-header",
   "mode": "tool",
+  "project_type": "cli_engine",
+  "documents": {
+    "architecture": "docs/GUIDE.md",
+    "cli_contract": "docs/GUIDE.md",
+    "security": "docs/GUIDE.md",
+    "docs_index": "docs/",
+    "verification": "docs/docsync/VERIFICATION.md"
+  },
+  "not_applicable": {
+    "cicd": "별도 CI/CD 워크플로 파일이 없고 로컬 pre-commit 훅과 unittest·ruff·arch-fitness로 검증한다",
+    "references": "외부 표준(SPDX·REUSE·RFC 8259·POSIX·clig.dev)은 docs/GUIDE.md와 소스 하단 노트에 직접 인용한다"
+  },
+  "readme_format": {
+    "files": [
+      "README.md",
+      "docs/GUIDE.md"
+    ],
+    "check_summary_card": true,
+    "check_sections": true,
+    "forbid_heading_emoji": true,
+    "check_relative_links": true,
+    "check_tables": true,
+    "max_readme_lines": 185,
+    "min_doc_chars": 40
+  },
   "facts_output": "docs/docsync/facts.v1.json",
   "evidence_output": "docs/docsync/evidence.v1.json",
   "verification_doc": "docs/docsync/VERIFICATION.md",
-  "legacy_dir": "docs/.legacy",
-  "claim_lint": {
-    "files": [
-      "README.md"
-    ],
-    "check_relative_links": true,
-    "check_make_targets": false,
-    "check_format_spec": true
-  }
+  "legacy_dir": "docs/.legacy"
 }

@@ -6,7 +6,7 @@
 # status: draft
 # task: TASK-1
 # created_date: '2026-10-31'
-# updated_date: '2026-10-31'
+# updated_date: '2026-12-19'
 # ---
 # [왜] lint · init · fix · hook 규칙은 저장소마다 커밋을 막는 도구라, 규칙을 더하거나 바꿀 때 기존 동작이
 #   깨지지 않았는지 기계로 지켜야 한다.
@@ -855,16 +855,19 @@ class TestDocsTemplatesDogfood(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_readme_documents_rules(self) -> None:
-        """TASK-1#9 TASK-1#D5 README에 규칙 표·status 전이·사용법이 있다"""
+        """TASK-1#9 TASK-1#D5 README가 docs/GUIDE.md를 연결하고 GUIDE에 규칙 표·status 전이·사용법이 있다"""
         readme = (HERE / "README.md").read_text(encoding="utf-8")
+        guide = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
+        self.assertIn("docs/GUIDE.md", readme)
         for code in RULE_CODES:
-            self.assertRegex(readme, rf"\|\s*{code}\s*\|", f"규칙 표에 {code} 없음")
+            self.assertRegex(guide, rf"\|\s*{code}\s*\|", f"규칙 표에 {code} 없음")
         for section in ("## 규칙", "## status 전이", "## 사용법"):
-            self.assertIn(section, readme)
+            self.assertIn(section, guide)
         for status in sh.STATUSES:
-            self.assertIn(status, readme)
+            self.assertIn(status, guide)
         for command in ("lint", "init", "fix --staged", "status", "new"):
             self.assertIn(f"source-header {command}", readme)
+            self.assertIn(f"source-header {command}", guide)
 
     def test_unittest_discovers_suite(self) -> None:
         """TASK-1#D1 python3 -m unittest로도 이 모듈의 테스트를 모두 찾는다(pytest 전용 기능 미사용)"""
@@ -1010,12 +1013,17 @@ class TestLicenseFile(unittest.TestCase):
         self.assertNotIn("(L2)", result.stdout)
 
     def test_readme_documents_license_and_hook(self) -> None:
-        """TASK-2#3 README에 라이선스 절(AGPL-3.0-only)과 hook pre-commit 사용법이 있다"""
+        """TASK-2#3 README와 docs/GUIDE.md에 라이선스 절(AGPL-3.0-only)과 hook pre-commit 사용법이 있다"""
         readme = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn("## 라이선스", readme)
-        section = readme.split("## 라이선스", 1)[1]
-        self.assertIn("AGPL-3.0-only", section)
+        guide = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
+        self.assertIn("## 5. 적용 경계 및 라이선스", readme)
+        readme_section = readme.split("## 5. 적용 경계 및 라이선스", 1)[1]
+        self.assertIn("AGPL-3.0-only", readme_section)
         self.assertIn("source-header hook pre-commit", readme)
+        self.assertIn("## 라이선스", guide)
+        guide_section = guide.split("## 라이선스", 1)[1]
+        self.assertIn("AGPL-3.0-only", guide_section)
+        self.assertIn("source-header hook pre-commit", guide)
 
 
 class TestMailmapAuthors(GitCase):
@@ -1151,10 +1159,11 @@ class TestNoteMarkerSpec(unittest.TestCase):
     """TASK-23#1 TASK-23#2 TASK-23#4 본문 노트 표식 규격 문서와 템플릿"""
 
     def readme(self) -> str:
-        return (HERE / "README.md").read_text(encoding="utf-8")
+        return (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
 
     def test_readme_has_note_marker_section(self) -> None:
-        """TASK-23#1 TASK-23#B1 TASK-23#B2 TASK-23#D2 README에 형식·하단 노트 구역·번호 규칙·예시가 있다"""
+        """TASK-23#1 TASK-23#B1 TASK-23#B2 TASK-23#D2 GUIDE에 형식·하단 노트 구역·번호 규칙·예시가 있다"""
+        self.assertIn("docs/GUIDE.md", (HERE / "README.md").read_text(encoding="utf-8"))
         text = self.readme()
         self.assertIn("## 본문 노트 표식", text)
         for needle in ("---- N", "======== 노트 ========", "설명:", "관련:", "개념:",
@@ -1162,7 +1171,7 @@ class TestNoteMarkerSpec(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_readme_has_conversion_rules(self) -> None:
-        """TASK-23#4 TASK-23#B4 TASK-23#D2 README에 기존 주석 변환 규칙(@file/@path/@book 배너, 설명 주석)이 있다"""
+        """TASK-23#4 TASK-23#B4 TASK-23#D2 GUIDE에 기존 주석 변환 규칙(@file/@path/@book 배너, 설명 주석)이 있다"""
         text = self.readme()
         self.assertIn("### 기존 주석 변환", text)
         for needle in ("@file", "@path", "@book", "프론트매터", "정보를 버리지"):
@@ -1219,17 +1228,20 @@ class TestSelfConformance(unittest.TestCase):
                 self.assertTrue(line.startswith("coralstay "), line)
 
     def test_license_is_agpl_text_and_readme_states_it(self) -> None:
-        """TASK-6#2 LICENSE는 GNU AGPL 3 원문이고, README 라이선스 절의 첫 문장이 AGPL-3.0-only를 선언하며, 모든 소스 헤더가 같은 값을 쓴다"""
+        """TASK-6#2 LICENSE는 GNU AGPL 3 원문이고, README·GUIDE 라이선스 절이 AGPL-3.0-only를 선언하며, 모든 소스 헤더가 같은 값을 쓴다"""
         text = (HERE / "LICENSE").read_text(encoding="utf-8")
         head = [ln.strip() for ln in text.splitlines() if ln.strip()][:2]
         self.assertEqual(head, ["GNU AFFERO GENERAL PUBLIC LICENSE", "Version 3, 19 November 2007"])
         self.assertIn("END OF TERMS AND CONDITIONS", text)
         self.assertEqual(sh.repo_license(HERE), "AGPL-3.0-only")
         readme = (HERE / "README.md").read_text(encoding="utf-8")
-        section = readme.split("\n## 라이선스\n", 1)[1].split("\n## ", 1)[0]
+        readme_section = readme.split("\n## 5. 적용 경계 및 라이선스\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("AGPL-3.0-only", readme_section)
+        guide = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
+        section = guide.split("\n## 라이선스\n", 1)[1].split("\n## ", 1)[0]
         first = next(ln for ln in section.splitlines() if ln.strip())
         self.assertTrue(first.startswith("AGPL-3.0-only."), first)
-        for name in ("source-header.py", "test_source_header.py"):
+        for name in ("source-header.py", "test_source_header.py", "README.md", "docs/GUIDE.md"):
             header = sh.extract_header((HERE / name).read_text(encoding="utf-8"), name)
             self.assertEqual(header.fields["license"], "AGPL-3.0-only", name)
 
@@ -1299,16 +1311,16 @@ class TestSelfConformance(unittest.TestCase):
 
 
 class TestLinterConflictDoc(unittest.TestCase):
-    """TASK-25 README의 린터 충돌 안내와 표식 방침"""
+    """TASK-25 docs/GUIDE.md의 린터 충돌 안내와 표식 방침"""
 
     def section(self) -> str:
-        text = (HERE / "README.md").read_text(encoding="utf-8")
+        text = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
         self.assertIn("\n## 린터와의 충돌\n", text)
         return text.split("\n## 린터와의 충돌\n", 1)[1].split("\n## ", 1)[0]
 
     def test_readme_explains_era001_conflict(self) -> None:
-        """TASK-25#1 README '린터와의 충돌' 절이 ERA001 오탐 원인·doctree 사례·per-file-ignores 해결을 담고 노트 표식 절과 템플릿 절 사이에 있다"""
-        text = (HERE / "README.md").read_text(encoding="utf-8")
+        """TASK-25#1 GUIDE '린터와의 충돌' 절이 ERA001 오탐 원인·doctree 사례·per-file-ignores 해결을 담고 노트 표식 절과 템플릿 절 사이에 있다"""
+        text = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
         order = [text.index(h) for h in ("\n## 본문 노트 표식\n", "\n## 린터와의 충돌\n", "\n## 템플릿\n")]
         self.assertEqual(order, sorted(order))
         section = self.section()
@@ -1317,7 +1329,7 @@ class TestLinterConflictDoc(unittest.TestCase):
             self.assertIn(needle, section)
 
     def test_readme_example_toml_parses_with_era001_ignored(self) -> None:
-        """TASK-25#2 README 예시의 toml 코드 블록이 tomllib으로 파싱되고 per-file-ignores에 ERA001을 담는다"""
+        """TASK-25#2 GUIDE 예시의 toml 코드 블록이 tomllib으로 파싱되고 per-file-ignores에 ERA001을 담는다"""
         blocks = re.findall(r"(?ms)^```toml\n(.*?)^```$", self.section())
         self.assertEqual(len(blocks), 1)
         try:
@@ -1331,8 +1343,8 @@ class TestLinterConflictDoc(unittest.TestCase):
         self.assertEqual(ignores, {"src/**/*.py": ["ERA001"], "tests/**/*.py": ["ERA001"]})
 
     def test_readme_states_markers_only_in_source_files(self) -> None:
-        """TASK-25#3 README 본문 노트 표식 절에 '표식은 소스 파일에만, 테스트 파일은 헤더만' 방침이 한 줄로 있다"""
-        text = (HERE / "README.md").read_text(encoding="utf-8")
+        """TASK-25#3 GUIDE 본문 노트 표식 절에 '표식은 소스 파일에만, 테스트 파일은 헤더만' 방침이 한 줄로 있다"""
+        text = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
         section = text.split("\n## 본문 노트 표식\n", 1)[1].split("\n## ", 1)[0]
         policy = [ln for ln in section.splitlines()
                   if "소스 파일에만" in ln and "테스트 파일" in ln and "헤더만" in ln]
@@ -1354,10 +1366,14 @@ class TestFourSections(TempDirCase):
                 self.assertEqual(self.quality_findings(text, name, strict=True), [])
 
     def test_readme_describes_the_four_sections(self) -> None:
-        """TASK-44#1 README 에 4절 규격 · 범위 · 사실만 쓰는 원칙이 있다"""
+        """TASK-44#1 README와 docs/GUIDE.md에 4절 규격 · 범위 · 사실만 쓰는 원칙이 있다"""
         readme = (HERE / "README.md").read_text(encoding="utf-8")
+        guide = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
+        self.assertIn("docs/GUIDE.md", readme)
+        for tag in ("[왜]", "[동작]", "[확인]", "[한계]"):
+            self.assertIn(tag, readme)
         for phrase in ("[왜]", "[동작]", "[확인]", "[한계]", "Q001", "N001", "미검증", "사실만"):
-            self.assertIn(phrase, readme)
+            self.assertIn(phrase, guide)
 
     def test_missing_sections_warn_and_strict_errors(self) -> None:
         """TASK-44#2 TASK-44#B1 4절이 없으면 Q001 경고, --strict 면 오류"""

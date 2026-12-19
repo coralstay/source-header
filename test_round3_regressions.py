@@ -5,7 +5,7 @@
 # license: AGPL-3.0-only
 # status: draft
 # created_date: '2026-12-12'
-# updated_date: '2026-12-12'
+# updated_date: '2026-12-19'
 # ---
 # [왜] Round 3 감사에서 보고된 삭제·오귀속 테스트 인용, 존재하지 않는 audit-*.md 노트 참조,
 #   축약 식별자 잔존, PEP 484/257/E402 린트 누락, README·decision-1 문서 드리프트가 재발하지 않도록
@@ -244,10 +244,13 @@ class TestRound3QualityRegressions(unittest.TestCase):
 
     def test_r3_d5_readme_spec_and_decision1_are_accurate_and_complete(self) -> None:
         readme_text = (HERE / "README.md").read_text(encoding="utf-8")
+        guide_text = (HERE / "docs/GUIDE.md").read_text(encoding="utf-8")
         self.assertIn("source_header_core/", readme_text)
         self.assertIn("Python 3.9", readme_text)
+        self.assertIn("docs/GUIDE.md", readme_text)
         self.assertNotIn("아직 `LICENSE` 파일이 없다", readme_text)
-        self.assertRegex(readme_text, r"\|\s*F006\s*\|")
+        self.assertNotIn("아직 `LICENSE` 파일이 없다", guide_text)
+        self.assertRegex(guide_text, r"\|\s*F006\s*\|")
         self.assertIn("--version", readme_text)
         self.assertIn("-V", readme_text)
         self.assertIn("USAGE_OR_CONFIG_ERROR", readme_text)
